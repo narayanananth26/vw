@@ -1,0 +1,5 @@
+date,vw_commit,backend,mount_opts,command,direct_mean_s,view_mean_s,view_stddev_s,ratio,mem_free_pct,swapouts_delta,notes
+"2026-12-19T03:00:18Z","df3385e-dirty","fuse-t","","tsc (cold)","2.638","17.948","0.000","6.8","55","0","fuse-t baseline"
+"2026-12-19T03:00:18Z","df3385e-dirty","fuse-t","","tsc (warm)","2.053","54.831","0.384","26.7","52","0","fuse-t baseline"
+"2026-12-19T03:00:18Z","df3385e-dirty","fuse-t","","rg -l useState src","0.021","16.064","0.027","748.04","52","0","fuse-t baseline"
+"2026-12-19T03:00:18Z","df3385e-dirty","fuse-t","","git status","0.030","0.682","0.012","22.83","53","0","fuse-t baseline"
