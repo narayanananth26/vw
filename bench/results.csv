@@ -3,3 +3,7 @@ date,vw_commit,backend,mount_opts,command,direct_mean_s,view_mean_s,view_stddev_
 "2026-12-19T03:00:18Z","df3385e-dirty","fuse-t","","tsc (warm)","2.053","54.831","0.384","26.7","52","0","fuse-t baseline"
 "2026-12-19T03:00:18Z","df3385e-dirty","fuse-t","","rg -l useState src","0.021","16.064","0.027","748.04","52","0","fuse-t baseline"
 "2026-12-19T03:00:18Z","df3385e-dirty","fuse-t","","git status","0.030","0.682","0.012","22.83","53","0","fuse-t baseline"
+"2026-12-20T10:21:20Z","71ba951","macfuse-kext","-o allow_root","tsc (cold)","1.939","2.857","0.000","1.47","77","0","macfuse kext defaults"
+"2026-12-20T10:21:20Z","71ba951","macfuse-kext","-o allow_root","tsc (warm)","1.934","2.378","0.028","1.23","76","0","macfuse kext defaults"
+"2026-12-20T10:21:20Z","71ba951","macfuse-kext","-o allow_root","rg -l useState src","0.021","0.084","0.002","3.95","76","0","macfuse kext defaults"
+"2026-12-20T10:21:20Z","71ba951","macfuse-kext","-o allow_root","git status","0.030","0.084","0.008","2.8","76","0","macfuse kext defaults"

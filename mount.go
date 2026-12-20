@@ -355,6 +355,5 @@ func mountCmd(args []string) {
 	}
 	fs := viewFS{view: view, scratch: spec.scratch, mounted: fuse.Now(), ready: readyFile(spec.readyFD)}
 	_host = fuse.NewFileSystemHost(&fs)
-	// Mount returns false after Ctrl-C too, so its result can't tell a failed mount from a clean exit.
-	_host.Mount(spec.mountpoint, spec.fuseOpts)
+	_host.Mount(spec.mountpoint, append(defaultFuseOpts(detectBackend(fileExists)), spec.fuseOpts...))
 }
