@@ -349,11 +349,14 @@ func mountCmd(args []string) {
 	if err := os.MkdirAll(spec.scratch, 0o755); err != nil {
 		fatal(err)
 	}
-	view, err := core.New(members, core.WithInclude(spec.include...), core.WithExclude(spec.exclude...), core.WithScratch(spec.scratch), core.WithSidecars(sidecarDir(spec.scratch)))
+
+	b := detectBackend(fileExists)
+	opts := append([]core.Option{core.WithInclude(spec.include...), core.WithExclude(spec.exclude...), core.WithScratch(spec.scratch)}, sidecarOpts(b, spec.scratch)...)
+	view, err := core.New(members, opts...)
 	if err != nil {
 		fatal(err)
 	}
 	fs := viewFS{view: view, scratch: spec.scratch, mounted: fuse.Now(), ready: readyFile(spec.readyFD)}
 	_host = fuse.NewFileSystemHost(&fs)
-	_host.Mount(spec.mountpoint, append(defaultFuseOpts(detectBackend(fileExists)), spec.fuseOpts...))
+	_host.Mount(spec.mountpoint, append(defaultFuseOpts(b), spec.fuseOpts...))
 }

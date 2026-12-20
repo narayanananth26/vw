@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"vw/core"
 )
 
 func existsOnly(paths ...string) func(string) bool {
@@ -77,5 +79,20 @@ func TestBackendLibsMatchCgofuse(t *testing.T) {
 			t.Fatalf("cgofuse loads %s earlier than backendLibs says; update backendLibs", lib.path)
 		}
 		last = i
+	}
+}
+
+func TestSidecarsOffOnlyOnMacFUSE(t *testing.T) {
+	for _, tc := range []struct {
+		b    backend
+		want bool
+	}{{macFUSE, false}, {fuseT, true}, {noBackend, true}} {
+		view, err := core.New([]core.Member{{Name: "gw", Path: t.TempDir()}}, sidecarOpts(tc.b, t.TempDir())...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := view.IsSidecar("/gw/._f"); got != tc.want {
+			t.Errorf("backend %v: IsSidecar = %v, want %v", tc.b, got, tc.want)
+		}
 	}
 }

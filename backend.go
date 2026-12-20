@@ -1,6 +1,9 @@
 package main
 
-import "os"
+import (
+	"os"
+	"vw/core"
+)
 
 type backend int
 
@@ -17,6 +20,14 @@ var backendLibs = []struct {
 	{"/usr/local/lib/libfuse.2.dylib", macFUSE},
 	{"/usr/local/lib/libosxfuse.2.dylib", macFUSE},
 	{"/usr/local/lib/libfuse-t.dylib", fuseT},
+}
+
+func sidecarOpts(b backend, scratch string) []core.Option {
+	if b == macFUSE {
+		return nil
+	}
+
+	return []core.Option{core.WithSidecars(sidecarDir(scratch))}
 }
 
 func detectBackend(exists func(string) bool) backend {
