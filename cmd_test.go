@@ -683,3 +683,136 @@ func TestDeleteViewFailsWhenTheMountPointCannotBeChecked(t *testing.T) {
 		t.Error("a failed delete removed the view file")
 	}
 }
+
+func viewToRename(t *testing.T, content string) (view, data string) {
+	t.Helper()
+	t.Setenv("HOME", t.TempDir())
+	view = writeViewFile(t, t.TempDir(), "old.view", content)
+	v, err := openView(view)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err = viewDataDir(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(data, "root"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(data, "root", "note.md"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(v.Mount, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return view, data
+}
+
+func TestRenameViewMovesTheFileItsDataAndItsDefaultMountDirectory(t *testing.T) {
+	view, data := viewToRename(t, "")
+	before, _ := openView(view)
+	target := filepath.Join(filepath.Dir(view), "new.view")
+	if err := renameView(view, target); err != nil {
+		t.Fatal(err)
+	}
+	after, err := openView(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newData, _ := viewDataDir(after)
+	if exists(view) || exists(data) || !exists(filepath.Join(newData, "root", "note.md")) {
+		t.Error("want the old file and data gone and the note under the new data directory")
+	}
+	if exists(before.Mount) || filepath.Base(after.Mount) != "new" {
+		t.Errorf("old mount present = %v, new mount = %s, want the old one gone and the new one named new", exists(before.Mount), after.Mount)
+	}
+}
+
+func TestRenameViewKeepsAMountDirectoryTheViewFileNames(t *testing.T) {
+	mount := filepath.Join(t.TempDir(), "mnt")
+	view, _ := viewToRename(t, "mount = \""+mount+"\"\n")
+	if err := renameView(view, filepath.Join(filepath.Dir(view), "new.view")); err != nil {
+		t.Fatal(err)
+	}
+	if !exists(mount) {
+		t.Error("rename removed a mount directory the view still uses")
+	}
+}
+
+func TestRenameViewRefusesANameThatIsTaken(t *testing.T) {
+	view, data := viewToRename(t, "")
+	taken := writeViewFile(t, filepath.Dir(view), "new.view", "")
+	if err := renameView(view, taken); err == nil || !strings.Contains(err.Error(), "already exists") {
+		t.Errorf("renameView = %v, want a refusal that the name exists", err)
+	}
+	if !exists(view) || !exists(data) {
+		t.Error("a refused rename moved something")
+	}
+}
+
+func TestRenameViewRefusesAnotherFolder(t *testing.T) {
+	view, _ := viewToRename(t, "")
+	if err := renameView(view, filepath.Join(t.TempDir(), "new.view")); err == nil || !strings.Contains(err.Error(), "same folder") {
+		t.Errorf("renameView = %v, want a refusal to leave the folder", err)
+	}
+	if !exists(view) {
+		t.Error("a refused rename moved the view file")
+	}
+}
+
+func TestRenameViewRefusesWhenTheNewNameAlreadyHasData(t *testing.T) {
+	file, data := viewToRename(t, "")
+	target := filepath.Join(filepath.Dir(file), "new.view")
+	stale, err := viewDataDir(&view{Name: "new", Path: target})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(stale, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := renameView(file, target); err == nil || !strings.Contains(err.Error(), "already has data") {
+		t.Errorf("renameView = %v, want a refusal over the existing data", err)
+	}
+	if !exists(file) || !exists(data) || exists(target) {
+		t.Error("a refused rename moved something")
+	}
+}
+
+func TestRenameViewRefusesAMountedView(t *testing.T) {
+	view := mountedViewAtDev(t)
+	if err := renameView(view, filepath.Join(filepath.Dir(view), "y.view")); err == nil || !strings.Contains(err.Error(), "unmount it first") {
+		t.Errorf("renameView = %v, want a refusal that says to unmount", err)
+	}
+	if !exists(view) {
+		t.Error("a refused rename moved the view file")
+	}
+}
+
+func TestRenameViewFailsOnAMissingView(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	dir := t.TempDir()
+	if err := renameView(filepath.Join(dir, "gone.view"), filepath.Join(dir, "new.view")); err == nil {
+		t.Error("renameView succeeded, want an error")
+	}
+}
+
+func TestRenameViewFailsWhenTheMountPointCannotBeChecked(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	dir := t.TempDir()
+	locked := filepath.Join(dir, "locked")
+	if err := os.Mkdir(locked, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	file := writeViewFile(t, dir, "old.view", "mount = \""+filepath.Join(locked, "mnt")+"\"\n")
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(locked, 0o755) })
+	target := filepath.Join(dir, "new.view")
+	if err := renameView(file, target); err == nil {
+		t.Error("renameView succeeded, want the error from checking the mount point")
+	}
+	if !exists(file) || exists(target) {
+		t.Error("a failed rename moved the view file")
+	}
+}

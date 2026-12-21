@@ -31,7 +31,8 @@ const usage = "usage: vw <command>\n" +
 	"  rm <view> <member>   remove a member from a view\n" +
 	"  status [<view|file>...] [--json]   show whether views are mounted and in use\n" +
 	"  unmount <view>   unmount a view unless a run or shell is using it\n" +
-	"  delete <view>   delete a view and its data; files created at the view root move beside the view file"
+	"  delete <view>   delete a view and its data; files created at the view root move beside the view file\n" +
+	"  rename <old> <new>   rename a view within its folder, moving its data"
 
 // centralViews returns the central views directory and the sorted names of the views in it.
 func centralViews() (string, []string, error) {
@@ -125,6 +126,78 @@ func deleteView(arg string) (string, error) {
 	return kept, os.Remove(v.Path)
 }
 
+// moves the view's data. refuses a mounted view and a name that is taken
+func renameView(oldArg, newArg string) error {
+	v, err := openView(oldArg)
+	if err != nil {
+		return err
+	}
+
+	target, err := resolveView(newArg)
+	if err != nil {
+		return err
+	}
+
+	if target, err = filepath.Abs(target); err != nil {
+		return err
+	}
+
+	if filepath.Dir(target) != filepath.Dir(v.Path) {
+		return fmt.Errorf("%s is not in the same folder as %s", newArg, oldArg)
+	}
+
+	if _, err := os.Lstat(target); err == nil {
+		return fmt.Errorf("%s already exists", target)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+
+	dir, err := viewDataDir(v)
+	if err != nil {
+		return err
+	}
+
+	name := strings.TrimSuffix(filepath.Base(target), filepath.Ext(target))
+	newDir, err := viewDataDir(&view{Name: name, Path: target})
+	if err != nil {
+		return err
+	}
+
+	if _, err := os.Lstat(newDir); err == nil {
+		return fmt.Errorf("%s already has data at %s; remove it first", newArg, newDir)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+
+	lock, err := lockExclusive(filepath.Join(dir, "start.lock"))
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+
+	mounted, err := isMounted(v.Mount)
+	if err != nil {
+		return err
+	}
+	if mounted {
+		return fmt.Errorf("%s is mounted; unmount it first", oldArg)
+	}
+
+	if err := os.Rename(dir, newDir); err != nil {
+		return err
+	}
+	if err := os.Rename(v.Path, target); err != nil {
+		os.Rename(newDir, dir)
+		return err
+	}
+
+	if renamed, err := loadViewFile(target); err == nil && renamed.Mount != v.Mount {
+		os.Remove(v.Mount)
+	}
+
+	return nil
+}
+
 func deleteCmd(args []string) {
 	if len(args) != 1 {
 		fmt.Fprintln(os.Stderr, usage)
@@ -138,6 +211,17 @@ func deleteCmd(args []string) {
 
 	if kept != "" {
 		fmt.Fprintf(os.Stderr, "vw: moved the files created at the view root to %s\n", kept)
+	}
+}
+
+func renameCmd(args []string) {
+	if len(args) != 2 {
+		fmt.Fprintln(os.Stderr, usage)
+		os.Exit(2)
+	}
+
+	if err := renameView(args[0], args[1]); err != nil {
+		fatal(err)
 	}
 }
 
