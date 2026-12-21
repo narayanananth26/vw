@@ -415,6 +415,9 @@ func newView(arg string, members []core.Member, mount string) (string, error) {
 		}
 	}
 	for _, m := range members {
+		if _, e := os.Stat(m.Path); e != nil {
+			return "", e
+		}
 		p, e := memberPath(arg, file, m.Path)
 		if e != nil {
 			return "", e
@@ -593,6 +596,12 @@ func setMembers(arg string, members []core.Member, notice io.Writer) error {
 		abs, err := filepath.Abs(m.Path)
 		if err != nil {
 			return err
+		}
+
+		if _, kept := old[abs]; !kept {
+			if _, err := os.Stat(abs); err != nil {
+				return err
+			}
 		}
 
 		entry := viewMemberFile{Ro: m.ReadOnly, Include: old[abs].Include, Exclude: old[abs].Exclude}

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -163,6 +164,8 @@ func TestNewViewWritesACentralViewWithAbsolutePaths(t *testing.T) {
 	config := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", config)
 	repo := t.TempDir()
+	t.Chdir(t.TempDir())
+	makeDirs(t, ".", "relative/dir")
 	path, err := newView("surfaces", pathMembers(repo, "relative/dir"), "")
 	if err != nil {
 		t.Fatal(err)
@@ -183,6 +186,7 @@ func TestNewViewWritesACentralViewWithAbsolutePaths(t *testing.T) {
 func TestNewViewWritesALocalViewWithRelativePaths(t *testing.T) {
 	dir := t.TempDir()
 	repo := filepath.Join(dir, "repos", "api")
+	makeDirs(t, dir, "repos/api")
 	path, err := newView(filepath.Join(dir, "team.view"), pathMembers(repo), "")
 	if err != nil {
 		t.Fatal(err)
@@ -228,8 +232,21 @@ func TestNewViewRecordsALocalMountRelativeToTheFile(t *testing.T) {
 	}
 }
 
+func TestNewViewRefusesAPathThatDoesNotExistAndWritesNoFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "x.view")
+	_, err := newView(path, pathMembers(filepath.Join(dir, "typo")), "")
+	if !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("newView = %v, want a not-exist error", err)
+	}
+	if exists(path) {
+		t.Error("a refused new left a view file")
+	}
+}
+
 func TestNewViewOmitsTheDefaultNameAndMode(t *testing.T) {
-	path, err := newView(filepath.Join(t.TempDir(), "x.view"), pathMembers("/a/api"), "")
+	repo := t.TempDir()
+	path, err := newView(filepath.Join(t.TempDir(), "x.view"), pathMembers(repo), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -817,8 +834,19 @@ func TestRenameViewFailsWhenTheMountPointCannotBeChecked(t *testing.T) {
 	}
 }
 
+// makeDirs creates the named folders under dir.
+func makeDirs(t *testing.T, dir string, names ...string) {
+	t.Helper()
+	for _, name := range names {
+		if err := os.MkdirAll(filepath.Join(dir, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestSetMembersReplacesTheMembersAndKeepsTheOtherSettings(t *testing.T) {
 	dir := t.TempDir()
+	makeDirs(t, dir, "api", "web")
 	path := writeViewFile(t, dir, "x.view", "mount = \"~/views/x\"\nexclude = [\"*.log\"]\n[[member]]\npath = \"old\"\n")
 	members := []core.Member{{Name: "api", Path: filepath.Join(dir, "api")}, {Name: "web", Path: filepath.Join(dir, "web")}}
 	if err := setMembers(path, members, io.Discard); err != nil {
@@ -839,6 +867,7 @@ func TestSetMembersReplacesTheMembersAndKeepsTheOtherSettings(t *testing.T) {
 
 func TestSetMembersKeepsTheFiltersOfAMemberWhosePathStays(t *testing.T) {
 	dir := t.TempDir()
+	makeDirs(t, dir, "api", "docs")
 	path := writeViewFile(t, dir, "x.view", "[[member]]\npath = \"api\"\nas = \"backend\"\ninclude = [\"src\"]\nexclude = [\"*.snap\"]\n[[member]]\npath = \"web\"\nexclude = [\"dist\"]\n")
 	members := []core.Member{{Name: "api", Path: filepath.Join(dir, "api"), ReadOnly: true}, {Name: "docs", Path: filepath.Join(dir, "docs")}}
 	if err := setMembers(path, members, io.Discard); err != nil {
@@ -856,6 +885,7 @@ func TestSetMembersKeepsTheFiltersOfAMemberWhosePathStays(t *testing.T) {
 
 func TestSetMembersRecordsAsOnlyWhenTheNameDiffersFromTheFolder(t *testing.T) {
 	dir := t.TempDir()
+	makeDirs(t, dir, "api", "web")
 	path := writeViewFile(t, dir, "x.view", "")
 	members := []core.Member{{Name: "backend", Path: filepath.Join(dir, "api")}, {Name: "web", Path: filepath.Join(dir, "web")}}
 	if err := setMembers(path, members, io.Discard); err != nil {
@@ -891,6 +921,7 @@ func TestSetMembersRecordsAbsolutePathsForACentralView(t *testing.T) {
 
 func TestSetMembersRefusesTwoMembersWithOneNameAndLeavesTheFile(t *testing.T) {
 	dir := t.TempDir()
+	makeDirs(t, dir, "a/api", "b/api")
 	content := "[[member]]\npath = \"old\"\n"
 	path := writeViewFile(t, dir, "x.view", content)
 	members := []core.Member{{Name: "api", Path: filepath.Join(dir, "a", "api")}, {Name: "api", Path: filepath.Join(dir, "b", "api")}}
@@ -905,11 +936,43 @@ func TestSetMembersRefusesTwoMembersWithOneNameAndLeavesTheFile(t *testing.T) {
 func TestSetMembersSaysToRemountAMountedView(t *testing.T) {
 	path := mountedViewAtDev(t)
 	var notice bytes.Buffer
-	if err := setMembers(path, []core.Member{{Name: "api", Path: filepath.Join(t.TempDir(), "api")}}, &notice); err != nil {
+	repo := t.TempDir()
+	if err := setMembers(path, []core.Member{{Name: filepath.Base(repo), Path: repo}}, &notice); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(notice.String(), "remount") {
 		t.Errorf("notice = %q, want it to say remount", notice.String())
+	}
+}
+
+func TestSetMembersRefusesANewPathThatDoesNotExistAndLeavesTheFile(t *testing.T) {
+	dir := t.TempDir()
+	content := "[[member]]\npath = \"old\"\n"
+	path := writeViewFile(t, dir, "x.view", content)
+	err := setMembers(path, []core.Member{{Name: "typo", Path: filepath.Join(dir, "typo")}}, io.Discard)
+	if !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("setMembers = %v, want a not-exist error", err)
+	}
+	if data, _ := os.ReadFile(path); string(data) != content {
+		t.Errorf("view file = %q, want it unchanged", data)
+	}
+}
+
+func TestSetMembersKeepsAMemberThatIsAlreadyMissing(t *testing.T) {
+	dir := t.TempDir()
+	makeDirs(t, dir, "web")
+	path := writeViewFile(t, dir, "x.view", "[[member]]\npath = \"gone\"\nexclude = [\"dist\"]\n")
+	members := []core.Member{{Name: "gone", Path: filepath.Join(dir, "gone"), ReadOnly: true}, {Name: "web", Path: filepath.Join(dir, "web")}}
+	if err := setMembers(path, members, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	f, err := readViewFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []viewMemberFile{{Path: "gone", Ro: true, Exclude: []string{"dist"}}, {Path: "web"}}
+	if !reflect.DeepEqual(f.Member, want) {
+		t.Errorf("members = %+v, want %+v", f.Member, want)
 	}
 }
 
