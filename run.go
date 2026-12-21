@@ -203,6 +203,40 @@ func unmountView(arg string, ops mountOps) error {
 	return nil
 }
 
+func mountDetached(arg string, ops mountOps) error {
+	v, err := openView(arg)
+	if err != nil {
+		return err
+	}
+
+	dir, err := viewDataDir(v)
+	if err != nil {
+		return err
+	}
+
+	lock, err := lockExclusive(filepath.Join(dir, "start.lock"))
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+
+	mounted, err := isMounted(v.Mount)
+	if err != nil {
+		return err
+	}
+	if !mounted {
+		if err := ops.mount(v); err != nil {
+			return err
+		}
+	}
+
+	if err := os.Remove(filepath.Join(dir, "started")); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+
+	return nil
+}
+
 func unmountCmd(args []string) {
 	if len(args) != 1 {
 		fmt.Fprintln(os.Stderr, usage)

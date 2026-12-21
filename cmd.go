@@ -19,7 +19,7 @@ import (
 )
 
 const usage = "usage: vw <command>\n" +
-	"  mount <view|file> [--scratch dir] [fuse opts...]\n" +
+	"  mount [-d|--detach] <view|file> [--scratch dir] [fuse opts...]   --detach mounts in the background and returns\n" +
 	"  mount --member path [--as name] [--ro]... <mountpoint> [fuse opts...]   see vw mount for all flags\n" +
 	"  list [<view>] [--json]   list views, or one view's members\n" +
 	"  path <view>     print a view's mount point\n" +

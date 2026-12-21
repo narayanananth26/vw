@@ -279,3 +279,84 @@ func TestUnmountViewReportsAFailedUnmountAndKeepsTheMarker(t *testing.T) {
 		t.Errorf("unmountView = %v, marker present = %v, want an error and the marker kept", err, exists(marker))
 	}
 }
+
+func TestMountDetachedMountsAnUnmountedViewWithoutAMarker(t *testing.T) {
+	view, mount := unmountedView(t)
+	var fake fakeOps
+	if err := mountDetached(view, fake.ops()); err != nil {
+		t.Fatal(err)
+	}
+	if len(fake.mounts) != 1 || fake.mounts[0] != mount || len(fake.unmounts) != 0 {
+		t.Errorf("mounts = %v, unmounts = %v, want one mount at %s", fake.mounts, fake.unmounts, mount)
+	}
+	if exists(startedMarker(t, view)) {
+		t.Error("a detached mount left a started marker, so the next run would unmount it")
+	}
+}
+
+func TestMountDetachedKeepsAViewARunStarted(t *testing.T) {
+	view := mountedViewAtDev(t)
+	marker := startedMarker(t, view)
+	if err := os.MkdirAll(filepath.Dir(marker), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(marker, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var fake fakeOps
+	if err := mountDetached(view, fake.ops()); err != nil {
+		t.Fatal(err)
+	}
+	if len(fake.mounts) != 0 || exists(marker) {
+		t.Errorf("mounts = %v, marker present = %v, want no mount and no marker", fake.mounts, exists(marker))
+	}
+}
+
+func TestMountDetachedClearsAStaleMarkerWhenItMounts(t *testing.T) {
+	view, _ := unmountedView(t)
+	marker := startedMarker(t, view)
+	if err := os.MkdirAll(filepath.Dir(marker), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(marker, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var fake fakeOps
+	if err := mountDetached(view, fake.ops()); err != nil {
+		t.Fatal(err)
+	}
+	if len(fake.mounts) != 1 || exists(marker) {
+		t.Errorf("mounts = %v, marker present = %v, want one mount and no marker", fake.mounts, exists(marker))
+	}
+}
+
+func TestARunLeavesADetachedMountUp(t *testing.T) {
+	view := mountedViewAtDev(t)
+	var fake fakeOps
+	if err := mountDetached(view, fake.ops()); err != nil {
+		t.Fatal(err)
+	}
+	var warn bytes.Buffer
+	if _, err := runViewWith(view, []string{"true"}, fake.ops(), &warn); err != nil {
+		t.Fatal(err)
+	}
+	if len(fake.unmounts) != 0 || warn.Len() != 0 {
+		t.Errorf("unmounts = %v, warning %q, want the view left mounted", fake.unmounts, warn.String())
+	}
+}
+
+func TestMountDetachedReportsAFailedMount(t *testing.T) {
+	view, _ := unmountedView(t)
+	fake := fakeOps{mountErr: errors.New("boom")}
+	if err := mountDetached(view, fake.ops()); err == nil {
+		t.Error("mountDetached succeeded, want the mount error")
+	}
+}
+
+func TestMountDetachedFailsOnAMissingView(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	var fake fakeOps
+	if err := mountDetached(filepath.Join(t.TempDir(), "gone.view"), fake.ops()); err == nil || len(fake.mounts) != 0 {
+		t.Errorf("mountDetached = %v, mounts = %v, want an error and no mount", err, fake.mounts)
+	}
+}

@@ -500,3 +500,19 @@ func TestOpendirChecksTheDirectoryWithoutHoldingADescriptor(t *testing.T) {
 		}
 	}
 }
+
+func TestOnlyDetachRefusesEveryOtherMountFlag(t *testing.T) {
+	if !(&mountFlags{detach: true}).onlyDetach() {
+		t.Error("onlyDetach refused -d on its own")
+	}
+	for _, mount := range []mountFlags{
+		{members: memberFlag{{Name: "a", Path: "/a"}}},
+		{include: listFlag{"a"}},
+		{exclude: listFlag{"a"}},
+		{scratch: "/s"},
+	} {
+		if mount.onlyDetach() {
+			t.Errorf("onlyDetach accepted %+v", mount)
+		}
+	}
+}

@@ -121,6 +121,7 @@ type mountFlags struct {
 	members          memberFlag
 	scratch          string
 	readyFD          int
+	detach           bool
 }
 
 func (self *mountFlags) register(set *flag.FlagSet) {
@@ -129,10 +130,16 @@ func (self *mountFlags) register(set *flag.FlagSet) {
 	set.Var(&self.members, "member", "folder to show; repeat for more")
 	set.StringVar(&self.scratch, "scratch", "", "folder holding files created at the view root; default ~/.local/share/vw/views/<mountpoint name>/root")
 	set.IntVar(&self.readyFD, "ready-fd", 0, "internal: file descriptor to write one byte to once the view is mounted")
+	set.BoolVar(&self.detach, "d", false, "short for --detach")
+	set.BoolVar(&self.detach, "detach", false, "mount a view in the background and return once it is up")
 	set.Var(&memberAsFlag{members: &self.members}, "as", "name the closest --member before it, instead of its folder's name")
 	set.Var(&memberRoFlag{members: &self.members}, "ro", "refuse writes to the closest --member before it")
 	set.Var(&memberFilterFlag{members: &self.members}, "member-include", "like --include, for the closest --member before it")
 	set.Var(&memberFilterFlag{members: &self.members, exclude: true}, "member-exclude", "like --exclude, for the closest --member before it")
+}
+
+func (self *mountFlags) onlyDetach() bool {
+	return len(self.members) == 0 && len(self.include) == 0 && len(self.exclude) == 0 && self.scratch == ""
 }
 
 // returns absolute path where scratch dir will be mounted
@@ -236,7 +243,7 @@ func checkMountPoint(path string) error {
 	return nil
 }
 
-const mountUsage = "usage: vw mount <view|file> [--scratch dir] [fuse opts...]\n" +
+const mountUsage = "usage: vw mount [-d|--detach] <view|file> [--scratch dir] [fuse opts...]\n" +
 	"       vw mount [--include pattern]... [--exclude pattern]... [--scratch dir]\n" +
 	"           --member path [--as name] [--ro] [--member-include pattern]... [--member-exclude pattern]... ...\n" +
 	"           <mountpoint> [fuse opts...]"
@@ -325,21 +332,37 @@ func mountCmd(args []string) {
 		flags.Usage()
 		os.Exit(2)
 	}
+	if mount.detach {
+		if !mount.onlyDetach() || flags.NArg() != 1 {
+			fmt.Fprintln(os.Stderr, "vw: --detach takes a view and nothing else")
+			os.Exit(2)
+		}
+
+		if e := mountDetached(flags.Arg(0), systemMountOps); e != nil {
+			fatal(e)
+		}
+		return
+	}
+
 	build := viewMountSpec
 	if len(mount.members) > 0 {
 		build = flagMountSpec
 	}
+
 	spec, err := build(&mount, flags.Args())
 	if err != nil {
 		fatal(err)
 	}
+
 	members, skipped := loadMembers(spec.members)
 	for _, e := range skipped {
 		fmt.Fprintf(os.Stderr, "vw: warning: skipping %v\n", e)
 	}
+
 	if len(members) == 0 {
 		fatal(errors.New("no usable members"))
 	}
+
 	if fi, err := os.Stat(spec.mountpoint); err != nil || !fi.IsDir() {
 		fatal(fmt.Errorf("%s is not a directory", spec.mountpoint))
 	}
@@ -352,11 +375,15 @@ func mountCmd(args []string) {
 
 	b := detectBackend(fileExists)
 	opts := append([]core.Option{core.WithInclude(spec.include...), core.WithExclude(spec.exclude...), core.WithScratch(spec.scratch)}, sidecarOpts(b, spec.scratch)...)
+
 	view, err := core.New(members, opts...)
 	if err != nil {
 		fatal(err)
 	}
+
 	fs := viewFS{view: view, scratch: spec.scratch, mounted: fuse.Now(), ready: readyFile(spec.readyFD)}
+
 	_host = fuse.NewFileSystemHost(&fs)
+
 	_host.Mount(spec.mountpoint, append(defaultFuseOpts(b), spec.fuseOpts...))
 }
