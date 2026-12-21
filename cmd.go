@@ -32,7 +32,8 @@ const usage = "usage: vw <command>\n" +
 	"  status [<view|file>...] [--json]   show whether views are mounted and in use\n" +
 	"  unmount <view>   unmount a view unless a run or shell is using it\n" +
 	"  delete <view>   delete a view and its data; files created at the view root move beside the view file\n" +
-	"  rename <old> <new>   rename a view within its folder, moving its data"
+	"  rename <old> <new>   rename a view within its folder, moving its data\n" +
+	"  set <view> <path> [--as name] [--ro]...   replace a view's members, keeping its other settings"
 
 // centralViews returns the central views directory and the sorted names of the views in it.
 func centralViews() (string, []string, error) {
@@ -554,6 +555,84 @@ func addCmd(args []string) {
 	}
 	if e := addMember(positional[0], positional[1], *as, *ro, os.Stderr); e != nil {
 		fatal(e)
+	}
+}
+
+// view needs to be remounted for updates to apply
+func setMembers(arg string, members []core.Member, notice io.Writer) error {
+	file, err := resolveView(arg)
+	if err != nil {
+		return err
+	}
+
+	f, err := readViewFile(file)
+	if err != nil {
+		return err
+	}
+
+	v, err := loadViewFile(file)
+	if err != nil {
+		return err
+	}
+
+	absFile, err := filepath.Abs(file)
+	if err != nil {
+		return err
+	}
+
+	old := make(map[string]viewMemberFile, len(f.Member))
+	for i, m := range v.Members {
+		if _, seen := old[m.Path]; !seen {
+			old[m.Path] = f.Member[i]
+		}
+	}
+
+	names := make(map[string]bool, len(members))
+	entries := make([]viewMemberFile, 0, len(members))
+	for _, m := range members {
+		abs, err := filepath.Abs(m.Path)
+		if err != nil {
+			return err
+		}
+
+		entry := viewMemberFile{Ro: m.ReadOnly, Include: old[abs].Include, Exclude: old[abs].Exclude}
+		name := filepath.Base(abs)
+		if m.Name != filepath.Base(m.Path) {
+			name, entry.As = m.Name, m.Name
+		}
+		if names[name] {
+			return fmt.Errorf("two members are named %q; name one with --as", name)
+		}
+		names[name] = true
+		if entry.Path, err = memberPath(arg, absFile, abs); err != nil {
+			return err
+		}
+		entries = append(entries, entry)
+	}
+
+	f.Member = entries
+	if err := saveViewFile(file, f); err != nil {
+		return err
+	}
+	noticeIfMounted(v, arg, notice)
+	return nil
+}
+
+func setCmd(args []string) {
+	view, members, mount, err := parseNewArgs(args)
+	if err == nil && mount != "" {
+		err = errors.New("set does not take --mount")
+	}
+	if err == nil && len(members) == 0 {
+		err = errors.New("set needs at least one path")
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "vw: %v\n%s\n", err, usage)
+		os.Exit(2)
+	}
+
+	if err := setMembers(view, members, os.Stderr); err != nil {
+		fatal(err)
 	}
 }
 

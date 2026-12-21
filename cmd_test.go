@@ -816,3 +816,105 @@ func TestRenameViewFailsWhenTheMountPointCannotBeChecked(t *testing.T) {
 		t.Error("a failed rename moved the view file")
 	}
 }
+
+func TestSetMembersReplacesTheMembersAndKeepsTheOtherSettings(t *testing.T) {
+	dir := t.TempDir()
+	path := writeViewFile(t, dir, "x.view", "mount = \"~/views/x\"\nexclude = [\"*.log\"]\n[[member]]\npath = \"old\"\n")
+	members := []core.Member{{Name: "api", Path: filepath.Join(dir, "api")}, {Name: "web", Path: filepath.Join(dir, "web")}}
+	if err := setMembers(path, members, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	f, err := readViewFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.Mount != "~/views/x" || !reflect.DeepEqual(f.Exclude, []string{"*.log"}) {
+		t.Errorf("mount = %q, exclude = %v, want both kept", f.Mount, f.Exclude)
+	}
+	want := []viewMemberFile{{Path: "api"}, {Path: "web"}}
+	if !reflect.DeepEqual(f.Member, want) {
+		t.Errorf("members = %+v, want %+v", f.Member, want)
+	}
+}
+
+func TestSetMembersKeepsTheFiltersOfAMemberWhosePathStays(t *testing.T) {
+	dir := t.TempDir()
+	path := writeViewFile(t, dir, "x.view", "[[member]]\npath = \"api\"\nas = \"backend\"\ninclude = [\"src\"]\nexclude = [\"*.snap\"]\n[[member]]\npath = \"web\"\nexclude = [\"dist\"]\n")
+	members := []core.Member{{Name: "api", Path: filepath.Join(dir, "api"), ReadOnly: true}, {Name: "docs", Path: filepath.Join(dir, "docs")}}
+	if err := setMembers(path, members, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	f, err := readViewFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []viewMemberFile{{Path: "api", Ro: true, Include: []string{"src"}, Exclude: []string{"*.snap"}}, {Path: "docs"}}
+	if !reflect.DeepEqual(f.Member, want) {
+		t.Errorf("members = %+v, want %+v", f.Member, want)
+	}
+}
+
+func TestSetMembersRecordsAsOnlyWhenTheNameDiffersFromTheFolder(t *testing.T) {
+	dir := t.TempDir()
+	path := writeViewFile(t, dir, "x.view", "")
+	members := []core.Member{{Name: "backend", Path: filepath.Join(dir, "api")}, {Name: "web", Path: filepath.Join(dir, "web")}}
+	if err := setMembers(path, members, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	f, err := readViewFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []viewMemberFile{{Path: "api", As: "backend"}, {Path: "web"}}
+	if !reflect.DeepEqual(f.Member, want) {
+		t.Errorf("members = %+v, want %+v", f.Member, want)
+	}
+}
+
+func TestSetMembersRecordsAbsolutePathsForACentralView(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	repo := t.TempDir()
+	if _, err := newView("surfaces", nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := setMembers("surfaces", []core.Member{{Name: filepath.Base(repo), Path: repo}}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	v, err := openView("surfaces")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(v.Members) != 1 || v.Members[0].Path != repo || v.Members[0].Name != filepath.Base(repo) {
+		t.Errorf("members = %+v", v.Members)
+	}
+}
+
+func TestSetMembersRefusesTwoMembersWithOneNameAndLeavesTheFile(t *testing.T) {
+	dir := t.TempDir()
+	content := "[[member]]\npath = \"old\"\n"
+	path := writeViewFile(t, dir, "x.view", content)
+	members := []core.Member{{Name: "api", Path: filepath.Join(dir, "a", "api")}, {Name: "api", Path: filepath.Join(dir, "b", "api")}}
+	if err := setMembers(path, members, io.Discard); err == nil || !strings.Contains(err.Error(), `"api"`) {
+		t.Errorf("setMembers = %v, want a refusal naming api", err)
+	}
+	if data, _ := os.ReadFile(path); string(data) != content {
+		t.Errorf("view file = %q, want it unchanged", data)
+	}
+}
+
+func TestSetMembersSaysToRemountAMountedView(t *testing.T) {
+	path := mountedViewAtDev(t)
+	var notice bytes.Buffer
+	if err := setMembers(path, []core.Member{{Name: "api", Path: filepath.Join(t.TempDir(), "api")}}, &notice); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(notice.String(), "remount") {
+		t.Errorf("notice = %q, want it to say remount", notice.String())
+	}
+}
+
+func TestSetMembersFailsOnAMissingView(t *testing.T) {
+	if err := setMembers(filepath.Join(t.TempDir(), "gone.view"), []core.Member{{Name: "a", Path: "/a"}}, io.Discard); err == nil {
+		t.Error("setMembers succeeded, want an error")
+	}
+}
