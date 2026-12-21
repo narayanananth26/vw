@@ -30,7 +30,8 @@ const usage = "usage: vw <command>\n" +
 	"  add <view> <path> [--as name] [--ro]   add a member to a view\n" +
 	"  rm <view> <member>   remove a member from a view\n" +
 	"  status [<view|file>...] [--json]   show whether views are mounted and in use\n" +
-	"  unmount <view>   unmount a view unless a run or shell is using it"
+	"  unmount <view>   unmount a view unless a run or shell is using it\n" +
+	"  delete <view>   delete a view and its data; files created at the view root move beside the view file"
 
 // centralViews returns the central views directory and the sorted names of the views in it.
 func centralViews() (string, []string, error) {
@@ -50,6 +51,94 @@ func centralViews() (string, []string, error) {
 	}
 	slices.Sort(names)
 	return dir, names, nil
+}
+
+// scratch files are saved at <name>.scratch
+func keepScratch(scratch string, v *view) (string, error) {
+	base := filepath.Join(filepath.Dir(v.Path), v.Name+".scratch")
+	dest := base
+
+	for n := 2; ; n++ {
+		_, err := os.Lstat(dest)
+		if errors.Is(err, os.ErrNotExist) {
+			break
+		}
+		if err != nil {
+			return "", err
+		}
+
+		dest = fmt.Sprintf("%s-%d", base, n)
+	}
+
+	return dest, os.Rename(scratch, dest)
+}
+
+// scratch files are moved to <name>.scratch before deletion
+func removeViewData(dir string, v *view) (string, error) {
+	scratch := filepath.Join(dir, "root")
+	created, err := os.ReadDir(scratch)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+
+	kept := ""
+	if len(created) > 0 {
+		if kept, err = keepScratch(scratch, v); err != nil {
+			return "", err
+		}
+	}
+
+	return kept, os.RemoveAll(dir)
+}
+
+func deleteView(arg string) (string, error) {
+	v, err := openView(arg)
+	if err != nil {
+		return "", err
+	}
+
+	dir, err := viewDataDir(v)
+	if err != nil {
+		return "", err
+	}
+
+	lock, err := lockExclusive(filepath.Join(dir, "start.lock"))
+	if err != nil {
+		return "", err
+	}
+	defer lock.Close()
+
+	mounted, err := isMounted(v.Mount)
+	if err != nil {
+		return "", err
+	}
+	if mounted {
+		return "", fmt.Errorf("%s is mounted; unmount it first", arg)
+	}
+
+	os.Remove(v.Mount)
+	kept, err := removeViewData(dir, v)
+	if err != nil {
+		return "", err
+	}
+
+	return kept, os.Remove(v.Path)
+}
+
+func deleteCmd(args []string) {
+	if len(args) != 1 {
+		fmt.Fprintln(os.Stderr, usage)
+		os.Exit(2)
+	}
+
+	kept, err := deleteView(args[0])
+	if err != nil {
+		fatal(err)
+	}
+
+	if kept != "" {
+		fmt.Fprintf(os.Stderr, "vw: moved the files created at the view root to %s\n", kept)
+	}
 }
 
 // listViews prints the name of every central view, or a JSON array of their names and files.

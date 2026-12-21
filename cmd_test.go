@@ -567,3 +567,119 @@ func TestPrintStatusFailsOnAnUnknownView(t *testing.T) {
 		t.Error("printStatus succeeded for a view that does not exist")
 	}
 }
+
+func viewToDelete(t *testing.T) (view, mount, data string) {
+	t.Helper()
+	view, mount = unmountedView(t)
+	v, err := openView(view)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err = viewDataDir(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{mount, filepath.Join(data, "root"), filepath.Join(data, "sessions")} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return view, mount, data
+}
+
+func TestDeleteViewRemovesTheFileTheMountDirectoryAndTheData(t *testing.T) {
+	view, mount, data := viewToDelete(t)
+	kept, err := deleteView(view)
+	if err != nil || kept != "" {
+		t.Fatalf("deleteView = %q, %v, want nothing kept", kept, err)
+	}
+	for _, path := range []string{view, mount, data} {
+		if exists(path) {
+			t.Errorf("%s is still there", path)
+		}
+	}
+}
+
+func TestDeleteViewMovesAScratchDirectoryWithFilesBesideTheViewFile(t *testing.T) {
+	view, _, data := viewToDelete(t)
+	if err := os.WriteFile(filepath.Join(data, "root", "note.md"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(filepath.Dir(view), "idle.scratch")
+	kept, err := deleteView(view)
+	if err != nil || kept != want {
+		t.Fatalf("deleteView = %q, %v, want %s", kept, err, want)
+	}
+	if !exists(filepath.Join(want, "note.md")) || exists(view) || exists(data) {
+		t.Error("want the note beside the view file, and the view file and data directory gone")
+	}
+}
+
+func TestDeleteViewNumbersTheScratchDirectoryWhenTheNameIsTaken(t *testing.T) {
+	view, _, data := viewToDelete(t)
+	if err := os.WriteFile(filepath.Join(data, "root", "note.md"), []byte("new"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	taken := filepath.Join(filepath.Dir(view), "idle.scratch")
+	if err := os.Mkdir(taken, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	kept, err := deleteView(view)
+	if err != nil || kept != taken+"-2" {
+		t.Fatalf("deleteView = %q, %v, want %s-2", kept, err, taken)
+	}
+	if !exists(filepath.Join(kept, "note.md")) {
+		t.Error("the note did not move")
+	}
+}
+
+func TestDeleteViewLeavesAMountDirectoryWithFilesInIt(t *testing.T) {
+	view, mount, _ := viewToDelete(t)
+	file := filepath.Join(mount, "mine")
+	if err := os.WriteFile(file, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := deleteView(view); err != nil {
+		t.Fatal(err)
+	}
+	if !exists(file) || exists(view) {
+		t.Errorf("file kept = %v, view kept = %v, want the file kept and the view gone", exists(file), exists(view))
+	}
+}
+
+func TestDeleteViewRefusesAMountedView(t *testing.T) {
+	view := mountedViewAtDev(t)
+	if _, err := deleteView(view); err == nil || !strings.Contains(err.Error(), "unmount it first") {
+		t.Errorf("deleteView = %v, want a refusal that says to unmount", err)
+	}
+	if !exists(view) {
+		t.Error("a refused delete removed the view file")
+	}
+}
+
+func TestDeleteViewFailsOnAMissingView(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	if _, err := deleteView(filepath.Join(t.TempDir(), "gone.view")); err == nil {
+		t.Error("deleteView succeeded, want an error")
+	}
+}
+
+func TestDeleteViewFailsWhenTheMountPointCannotBeChecked(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	dir := t.TempDir()
+	locked := filepath.Join(dir, "locked")
+	if err := os.Mkdir(locked, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	view := writeViewFile(t, dir, "x.view", "mount = \""+filepath.Join(locked, "mnt")+"\"\n")
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(locked, 0o755) })
+	if _, err := deleteView(view); err == nil {
+		t.Error("deleteView succeeded, want the error from checking the mount point")
+	}
+	if !exists(view) {
+		t.Error("a failed delete removed the view file")
+	}
+}
