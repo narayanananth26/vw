@@ -429,7 +429,7 @@ func fatal(err error) {
 
 func main() {
 	syscall.Umask(0)
-	commands := map[string]func([]string){"mount": mountCmd, "list": listCmd, "path": pathCmd, "edit": editCmd, "new": newCmd, "add": addCmd, "rm": rmCmd, "set": setCmd, "run": runCmd, "shell": shellCmd, "unmount": unmountCmd, "delete": deleteCmd, "rename": renameCmd, "status": statusCmd}
+	commands := map[string]func([]string){"mount": mountCmd, "list": listCmd, "path": pathCmd, "edit": editCmd, "new": newCmd, "add": addCmd, "rm": rmCmd, "set": setCmd, "run": runCmd, "shell": shellCmd, "unmount": unmountCmd, "delete": deleteCmd, "rename": renameCmd, "prune": pruneCmd, "status": statusCmd}
 	if len(os.Args) < 2 || commands[os.Args[1]] == nil {
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)

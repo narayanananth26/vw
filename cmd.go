@@ -33,7 +33,8 @@ const usage = "usage: vw <command>\n" +
 	"  unmount <view>   unmount a view unless a run or shell is using it\n" +
 	"  delete <view>   delete a view and its data; files created at the view root move beside the view file\n" +
 	"  rename <old> <new>   rename a view within its folder, moving its data\n" +
-	"  set <view> <path> [--as name] [--ro]...   replace a view's members, keeping its other settings"
+	"  set <view> <path> [--as name] [--ro]...   replace a view's members, keeping its other settings\n" +
+	"  prune [-n|--dry-run] [-f|--force]   remove the data of views whose file is gone; --force also removes files created at the view root"
 
 // centralViews returns the central views directory and the sorted names of the views in it.
 func centralViews() (string, []string, error) {
