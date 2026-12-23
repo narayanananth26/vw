@@ -99,12 +99,7 @@ func deleteView(arg string) (string, error) {
 		return "", err
 	}
 
-	dir, err := viewDataDir(v)
-	if err != nil {
-		return "", err
-	}
-
-	lock, err := lockExclusive(filepath.Join(dir, "start.lock"))
+	dir, lock, err := lockView(v)
 	if err != nil {
 		return "", err
 	}
@@ -153,11 +148,6 @@ func renameView(oldArg, newArg string) error {
 		return err
 	}
 
-	dir, err := viewDataDir(v)
-	if err != nil {
-		return err
-	}
-
 	name := strings.TrimSuffix(filepath.Base(target), filepath.Ext(target))
 	newDir, err := viewDataDir(&view{Name: name, Path: target})
 	if err != nil {
@@ -170,7 +160,7 @@ func renameView(oldArg, newArg string) error {
 		return err
 	}
 
-	lock, err := lockExclusive(filepath.Join(dir, "start.lock"))
+	dir, lock, err := lockView(v)
 	if err != nil {
 		return err
 	}
@@ -192,11 +182,15 @@ func renameView(oldArg, newArg string) error {
 		return err
 	}
 
-	if renamed, err := loadViewFile(target); err == nil && renamed.Mount != v.Mount {
+	renamed, err := loadViewFile(target)
+	if err != nil {
+		return nil
+	}
+	if renamed.Mount != v.Mount {
 		os.Remove(v.Mount)
 	}
 
-	return nil
+	return recordOwner(newDir, renamed)
 }
 
 func deleteCmd(args []string) {

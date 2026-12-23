@@ -310,6 +310,17 @@ func viewMountSpec(mount *mountFlags, args []string) (mountSpec, error) {
 	if e != nil {
 		return mountSpec{}, e
 	}
+
+	// foreground mount takes no lock -> record owner without locking
+	dir, err := viewDataDir(v)
+	if err != nil {
+		return mountSpec{}, err
+	}
+
+	if err := recordOwner(dir, v); err != nil {
+		return mountSpec{}, err
+	}
+
 	return mountSpec{members: v.Members, include: v.Include, exclude: v.Exclude, mountpoint: v.Mount, scratch: scratch, fuseOpts: args[1:], readyFD: mount.readyFD}, nil
 }
 

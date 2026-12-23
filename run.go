@@ -112,9 +112,9 @@ func unmount(path string) error {
 
 // startSession mounts the view if needed and joins its session, recording argv as the command it runs.
 func startSession(v *view, dir string, ops mountOps, argv []string) (*session, error) {
-	lock, e := lockExclusive(filepath.Join(dir, "start.lock"))
-	if e != nil {
-		return nil, e
+	_, lock, err := lockView(v)
+	if err != nil {
+		return nil, err
 	}
 	defer lock.Close()
 	mounted, e := isMounted(v.Mount)
@@ -174,13 +174,10 @@ func unmountView(arg string, ops mountOps) error {
 	if e != nil {
 		return e
 	}
-	dir, e := viewDataDir(v)
-	if e != nil {
-		return e
-	}
-	lock, e := lockExclusive(filepath.Join(dir, "start.lock"))
-	if e != nil {
-		return e
+
+	dir, lock, err := lockView(v)
+	if err != nil {
+		return err
 	}
 	defer lock.Close()
 	mounted, e := isMounted(v.Mount)
@@ -209,12 +206,7 @@ func mountDetached(arg string, ops mountOps) error {
 		return err
 	}
 
-	dir, err := viewDataDir(v)
-	if err != nil {
-		return err
-	}
-
-	lock, err := lockExclusive(filepath.Join(dir, "start.lock"))
+	dir, lock, err := lockView(v)
 	if err != nil {
 		return err
 	}
