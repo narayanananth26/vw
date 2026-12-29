@@ -18,26 +18,6 @@ import (
 	"vw/core"
 )
 
-const usage = "usage: vw <command>\n" +
-	"  mount [-d|--detach] <view|file> [--scratch dir] [fuse opts...]   --detach mounts in the background and returns\n" +
-	"  mount --member path [--as name] [--ro]... <mountpoint> [fuse opts...]   see vw mount for all flags\n" +
-	"  list [<view>] [-j|--json]   list views, or one view's members\n" +
-	"  path <view>     print a view's mount point\n" +
-	"  edit <view>     open a view file in $EDITOR\n" +
-	"  run <view> [--] <command> [args...]   run a command inside a view, mounting it if needed\n" +
-	"  shell <view>    open $SHELL inside a view, mounting it if needed\n" +
-	"  new <view> [path [--as name] [--ro]]... [--mount path]   create a view; a name goes in the central directory, a file path stays where it is\n" +
-	"  add <view> <path> [--as name] [--ro]   add a member to a view\n" +
-	"  rm <view> <member>   remove a member from a view\n" +
-	"  status [<view|file>...] [-j|--json]   show whether views are mounted, the runs and shells in them, and every process holding them\n" +
-	"  unmount <view>   unmount a view unless a run or shell is using it\n" +
-	"  delete <view> [-j|--json]   delete a view and its data; files created at the view root move beside the view file\n" +
-	"  rename <old> <new>   rename a view within its folder, moving its data\n" +
-	"  set <view> <path> [--as name] [--ro]...   replace a view's members, keeping its other settings\n" +
-	"  prune [-n|--dry-run] [-f|--force] [-j|--json]   remove the data of views whose file is gone; --force also removes files created at the view root\n" +
-	"  version [-j|--json]   print the version and the FUSE backend in use\n" +
-	"exit status: 2 usage, 3 no such view, 4 view in use, 5 mount failed, 1 anything else; run and shell exit with the command's own status"
-
 // centralViews returns the central views directory and the sorted names of the views in it.
 func centralViews() (string, []string, error) {
 	dir, err := viewsDir()
@@ -213,8 +193,7 @@ func printDeleted(out, notice io.Writer, kept string, asJSON bool) error {
 func deleteCmd(args []string) {
 	positional, asJSON := jsonFlag("delete", args)
 	if len(positional) != 1 {
-		fmt.Fprintln(os.Stderr, usage)
-		os.Exit(2)
+		usageError("delete")
 	}
 
 	kept, err := deleteView(positional[0])
@@ -229,8 +208,7 @@ func deleteCmd(args []string) {
 
 func renameCmd(args []string) {
 	if len(args) != 2 {
-		fmt.Fprintln(os.Stderr, usage)
-		os.Exit(2)
+		usageError("rename")
 	}
 
 	if err := renameView(args[0], args[1]); err != nil {
@@ -346,8 +324,7 @@ func listCmd(args []string) {
 	case 1:
 		err = listMembers(os.Stdout, positional[0], asJSON)
 	default:
-		fmt.Fprintln(os.Stderr, usage)
-		os.Exit(2)
+		usageError("list")
 	}
 	if err != nil {
 		fatal(err)
@@ -356,8 +333,7 @@ func listCmd(args []string) {
 
 func pathCmd(args []string) {
 	if len(args) != 1 {
-		fmt.Fprintln(os.Stderr, usage)
-		os.Exit(2)
+		usageError("path")
 	}
 	v, err := openView(args[0])
 	if err != nil {
@@ -397,8 +373,7 @@ func editView(arg string, editor []string, notice io.Writer) error {
 
 func editCmd(args []string) {
 	if len(args) != 1 {
-		fmt.Fprintln(os.Stderr, usage)
-		os.Exit(2)
+		usageError("edit")
 	}
 	editor := strings.Fields(os.Getenv("EDITOR"))
 	if len(editor) == 0 {
@@ -506,8 +481,8 @@ func parseNewArgs(args []string) (view string, members []core.Member, mount stri
 func newCmd(args []string) {
 	view, members, mount, err := parseNewArgs(args)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "vw: %v\n%s\n", err, usage)
-		os.Exit(2)
+		fmt.Fprintf(os.Stderr, "vw: %v\n\n", err)
+		usageError("new")
 	}
 	path, err := newView(view, members, mount)
 	if err != nil {
@@ -566,6 +541,7 @@ func addMember(arg, path, as string, ro bool, notice io.Writer) error {
 // addCmd takes its flags before or after the positional arguments.
 func addCmd(args []string) {
 	set := flag.NewFlagSet("add", flag.ExitOnError)
+	set.Usage = func() { fmt.Fprint(os.Stderr, usageText("add")) }
 	as := set.String("as", "", "name the member differently from its directory")
 	ro := set.Bool("ro", false, "refuse writes to the member")
 	var positional []string
@@ -578,8 +554,7 @@ func addCmd(args []string) {
 		args = set.Args()[1:]
 	}
 	if len(positional) != 2 {
-		fmt.Fprintln(os.Stderr, usage)
-		os.Exit(2)
+		usageError("add")
 	}
 	if err := addMember(positional[0], positional[1], *as, *ro, os.Stderr); err != nil {
 		fatal(err)
@@ -661,8 +636,8 @@ func setCmd(args []string) {
 		err = errors.New("set needs at least one path")
 	}
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "vw: %v\n%s\n", err, usage)
-		os.Exit(2)
+		fmt.Fprintf(os.Stderr, "vw: %v\n\n", err)
+		usageError("set")
 	}
 
 	if err := setMembers(view, members, os.Stderr); err != nil {
@@ -699,8 +674,7 @@ func removeMember(arg, name string, notice io.Writer) error {
 
 func rmCmd(args []string) {
 	if len(args) != 2 {
-		fmt.Fprintln(os.Stderr, usage)
-		os.Exit(2)
+		usageError("rm")
 	}
 	if err := removeMember(args[0], args[1], os.Stderr); err != nil {
 		fatal(err)

@@ -235,8 +235,7 @@ func mountDetached(arg string, ops mountOps) error {
 
 func unmountCmd(args []string) {
 	if len(args) != 1 {
-		fmt.Fprintln(os.Stderr, usage)
-		os.Exit(2)
+		usageError("unmount")
 	}
 	if e := unmountView(args[0], systemMountOps); e != nil {
 		fatal(e)
@@ -273,16 +272,14 @@ func runViewWith(arg string, argv []string, ops mountOps, warn io.Writer) (int, 
 
 func runCmd(args []string) {
 	if len(args) < 1 {
-		fmt.Fprintln(os.Stderr, usage)
-		os.Exit(2)
+		usageError("run")
 	}
 	argv := args[1:]
 	if len(argv) > 0 && argv[0] == "--" {
 		argv = argv[1:]
 	}
 	if len(argv) == 0 {
-		fmt.Fprintln(os.Stderr, usage)
-		os.Exit(2)
+		usageError("run")
 	}
 	code, e := runView(args[0], argv)
 	if e != nil {
@@ -293,8 +290,7 @@ func runCmd(args []string) {
 
 func shellCmd(args []string) {
 	if len(args) != 1 {
-		fmt.Fprintln(os.Stderr, usage)
-		os.Exit(2)
+		usageError("shell")
 	}
 
 	shell := os.Getenv("SHELL")

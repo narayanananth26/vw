@@ -427,19 +427,22 @@ func fatal(err error) {
 	os.Exit(exitCode(err))
 }
 
+func commandTable() map[string]func([]string) {
+	return map[string]func([]string){"mount": mountCmd, "list": listCmd, "path": pathCmd, "edit": editCmd, "new": newCmd, "add": addCmd, "rm": rmCmd, "set": setCmd, "run": runCmd, "shell": shellCmd, "unmount": unmountCmd, "delete": deleteCmd, "rename": renameCmd, "prune": pruneCmd, "version": versionCmd, "status": statusCmd, "help": helpCmd}
+}
+
 func main() {
 	syscall.Umask(0)
-	commands := map[string]func([]string){"mount": mountCmd, "list": listCmd, "path": pathCmd, "edit": editCmd, "new": newCmd, "add": addCmd, "rm": rmCmd, "set": setCmd, "run": runCmd, "shell": shellCmd, "unmount": unmountCmd, "delete": deleteCmd, "rename": renameCmd, "prune": pruneCmd, "version": versionCmd, "status": statusCmd}
+	commands := commandTable()
 
 	name := "help"
+	var args []string
 	if len(os.Args) > 1 {
-		name = os.Args[1]
+		name, args = os.Args[1], os.Args[2:]
 	}
 
-	switch name {
-	case "help", "-h", "--help":
-		fmt.Println(usage)
-		return
+	if name == "-h" || name == "--help" {
+		name, args = "help", nil
 	}
 
 	if commands[name] == nil {
@@ -447,5 +450,10 @@ func main() {
 		os.Exit(2)
 	}
 
-	commands[name](os.Args[2:])
+	if wantsHelp(name, args) {
+		fmt.Print(commandHelp(findDoc(name)))
+		return
+	}
+
+	commands[name](args)
 }

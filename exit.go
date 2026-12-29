@@ -62,7 +62,7 @@ func exitCode(err error) int {
 func jsonFlag(name string, args []string) ([]string, bool) {
 	var asJSON bool
 	set := flag.NewFlagSet(name, flag.ExitOnError)
-	set.Usage = func() { fmt.Fprintln(os.Stderr, usage) }
+	set.Usage = func() { fmt.Fprint(os.Stderr, usageText(name)) }
 	set.BoolVar(&asJSON, "j", false, "short for --json")
 	set.BoolVar(&asJSON, "json", false, "print JSON")
 
@@ -115,8 +115,7 @@ func printVersion(w io.Writer, version string, b backend, asJSON bool) error {
 func versionCmd(args []string) {
 	positional, asJSON := jsonFlag("version", args)
 	if len(positional) != 0 {
-		fmt.Fprintln(os.Stderr, usage)
-		os.Exit(2)
+		usageError("version")
 	}
 
 	if err := printVersion(os.Stdout, buildVersion(), detectBackend(fileExists), asJSON); err != nil {

@@ -243,11 +243,6 @@ func checkMountPoint(path string) error {
 	return nil
 }
 
-const mountUsage = "usage: vw mount [-d|--detach] <view|file> [--scratch dir] [fuse opts...]\n" +
-	"       vw mount [--include pattern]... [--exclude pattern]... [--scratch dir]\n" +
-	"           --member path [--as name] [--ro] [--member-include pattern]... [--member-exclude pattern]... ...\n" +
-	"           <mountpoint> [fuse opts...]"
-
 type mountSpec struct {
 	members          []core.Member
 	include, exclude []string
@@ -336,12 +331,11 @@ func readyFile(fd int) *os.File {
 func mountCmd(args []string) {
 	var mount mountFlags
 	flags := flag.NewFlagSet("mount", flag.ExitOnError)
-	flags.Usage = func() { fmt.Fprintln(os.Stderr, mountUsage) }
+	flags.Usage = func() { fmt.Fprint(os.Stderr, usageText("mount")) }
 	mount.register(flags)
 	flags.Parse(args)
 	if flags.NArg() < 1 {
-		flags.Usage()
-		os.Exit(2)
+		usageError("mount")
 	}
 	if mount.detach {
 		if !mount.onlyDetach() || flags.NArg() != 1 {
