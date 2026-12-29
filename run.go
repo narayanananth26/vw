@@ -13,9 +13,10 @@ import (
 	"time"
 )
 
-func runCommand(dir string, argv []string) (int, error) {
+func runCommand(dir string, env, argv []string) (int, error) {
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), env...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
@@ -242,6 +243,10 @@ func unmountCmd(args []string) {
 	}
 }
 
+func viewEnv(v *view) []string {
+	return []string{"VW_VIEW=" + v.Name, "VW_ROOT=" + filepath.Clean(v.Mount)}
+}
+
 // runView runs argv with the view as its working directory and returns its exit status. It mounts
 // the view if needed and unmounts it when the last session ends.
 func runView(arg string, argv []string) (int, error) {
@@ -261,7 +266,7 @@ func runViewWith(arg string, argv []string, ops mountOps, warn io.Writer) (int, 
 	if e != nil {
 		return 0, e
 	}
-	code, e := runCommand(v.Mount, argv)
+	code, e := runCommand(v.Mount, viewEnv(v), argv)
 	endSession(v, dir, sess, ops, warn)
 	return code, e
 }

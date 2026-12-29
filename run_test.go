@@ -34,6 +34,33 @@ func TestRunViewStartsInTheMount(t *testing.T) {
 	}
 }
 
+func TestRunViewExportsTheViewNameAndRoot(t *testing.T) {
+	view := mountedViewAtDev(t)
+	t.Setenv("VW_VIEW", "outer")
+	t.Setenv("VW_ROOT", "/outer")
+	got, err := runView(view, []string{"sh", "-c", `test "$VW_VIEW" = x && test "$VW_ROOT" = /dev`})
+	if err != nil || got != 0 {
+		t.Errorf("runView = %d, %v, want VW_VIEW=x and VW_ROOT=/dev in the command's environment", got, err)
+	}
+}
+
+func TestRunViewKeepsTheCallersEnvironment(t *testing.T) {
+	view := mountedViewAtDev(t)
+	t.Setenv("VW_TEST_KEPT", "yes")
+	got, err := runView(view, []string{"sh", "-c", `test "$VW_TEST_KEPT" = yes`})
+	if err != nil || got != 0 {
+		t.Errorf("runView = %d, %v, want the caller's variables passed on", got, err)
+	}
+}
+
+func TestViewEnvCleansTheMountPath(t *testing.T) {
+	got := viewEnv(&view{Name: "web", Mount: "/views//web/"})
+	want := []string{"VW_VIEW=web", "VW_ROOT=/views/web"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("viewEnv = %v, want %v", got, want)
+	}
+}
+
 func TestRunViewReportsASignalledCommandAs128PlusTheSignal(t *testing.T) {
 	view := mountedViewAtDev(t)
 	got, err := runView(view, []string{"sh", "-c", "kill -TERM $$"})
