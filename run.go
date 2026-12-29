@@ -169,9 +169,9 @@ func endSession(v *view, dir string, sess *session, ops mountOps, warn io.Writer
 
 // unmounts a view unless a run or shell is using it
 func unmountView(arg string, ops mountOps) error {
-	v, e := openView(arg)
-	if e != nil {
-		return e
+	v, err := openView(arg)
+	if err != nil {
+		return err
 	}
 
 	dir, lock, err := lockView(v)
@@ -179,22 +179,26 @@ func unmountView(arg string, ops mountOps) error {
 		return err
 	}
 	defer lock.Close()
-	mounted, e := isMounted(v.Mount)
-	if e != nil || !mounted {
-		return e
+	mounted, err := isMounted(v.Mount)
+	if err != nil || !mounted {
+		return err
 	}
-	active, e := sessionsActive(filepath.Join(dir, "session.lock"))
-	if e != nil {
-		return e
+	active, err := sessionsActive(filepath.Join(dir, "session.lock"))
+	if err != nil {
+		return err
 	}
 	if active {
 		return withExit(exitInUse, fmt.Errorf("%s is in use by a running vw run or shell", arg))
 	}
-	if e := ops.unmount(v.Mount); e != nil {
-		return e
+	if err := ops.unmount(v.Mount); err != nil {
+		if holders, _ := holdersOf(v.Mount); len(holders) > 0 {
+			return withExit(exitInUse, fmt.Errorf("%s is held by %s: %w", arg, describeHolders(holders), err))
+		}
+
+		return err
 	}
-	if e := os.Remove(filepath.Join(dir, "started")); e != nil && !errors.Is(e, os.ErrNotExist) {
-		return e
+	if err := os.Remove(filepath.Join(dir, "started")); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
 	return nil
 }

@@ -29,7 +29,7 @@ const usage = "usage: vw <command>\n" +
 	"  new <view> [path [--as name] [--ro]]... [--mount path]   create a view; a name goes in the central directory, a file path stays where it is\n" +
 	"  add <view> <path> [--as name] [--ro]   add a member to a view\n" +
 	"  rm <view> <member>   remove a member from a view\n" +
-	"  status [<view|file>...] [-j|--json]   show whether views are mounted and in use\n" +
+	"  status [<view|file>...] [-j|--json]   show whether views are mounted, the runs and shells in them, and every process holding them\n" +
 	"  unmount <view>   unmount a view unless a run or shell is using it\n" +
 	"  delete <view> [-j|--json]   delete a view and its data; files created at the view root move beside the view file\n" +
 	"  rename <old> <new>   rename a view within its folder, moving its data\n" +
@@ -40,13 +40,13 @@ const usage = "usage: vw <command>\n" +
 
 // centralViews returns the central views directory and the sorted names of the views in it.
 func centralViews() (string, []string, error) {
-	dir, e := viewsDir()
-	if e != nil {
-		return "", nil, e
+	dir, err := viewsDir()
+	if err != nil {
+		return "", nil, err
 	}
-	entries, e := os.ReadDir(dir)
-	if e != nil && !errors.Is(e, os.ErrNotExist) {
-		return "", nil, e
+	entries, err := os.ReadDir(dir)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", nil, err
 	}
 	var names []string
 	for _, entry := range entries {
@@ -240,9 +240,9 @@ func renameCmd(args []string) {
 
 // listViews prints the name of every central view, or a JSON array of their names and files.
 func listViews(w io.Writer, asJSON bool) error {
-	dir, names, e := centralViews()
-	if e != nil {
-		return e
+	dir, names, err := centralViews()
+	if err != nil {
+		return err
 	}
 	if asJSON {
 		type entry struct {
@@ -276,9 +276,9 @@ func patterns(list []string) []string {
 }
 
 func listMembers(w io.Writer, arg string, asJSON bool) error {
-	v, e := openView(arg)
-	if e != nil {
-		return e
+	v, err := openView(arg)
+	if err != nil {
+		return err
 	}
 	if asJSON {
 		type member struct {
@@ -301,12 +301,12 @@ func listMembers(w io.Writer, arg string, asJSON bool) error {
 			Members: []member{},
 		}
 		for _, m := range v.Members {
-			_, e := os.Stat(m.Path)
+			_, err := os.Stat(m.Path)
 			out.Members = append(out.Members, member{
 				m.Name,
 				m.Path,
 				m.ReadOnly,
-				e != nil,
+				err != nil,
 				patterns(m.Include),
 				patterns(m.Exclude),
 			})
@@ -320,7 +320,7 @@ func listMembers(w io.Writer, arg string, asJSON bool) error {
 		if m.ReadOnly {
 			notes = append(notes, "ro")
 		}
-		if _, e := os.Stat(m.Path); e != nil {
+		if _, err := os.Stat(m.Path); err != nil {
 			notes = append(notes, "missing")
 		}
 		fmt.Fprintf(table, "%s\t%s\t%s\n", m.Name, m.Path, strings.Join(notes, " "))
@@ -329,9 +329,9 @@ func listMembers(w io.Writer, arg string, asJSON bool) error {
 }
 
 func openView(arg string) (*view, error) {
-	path, e := resolveView(arg)
-	if e != nil {
-		return nil, e
+	path, err := resolveView(arg)
+	if err != nil {
+		return nil, err
 	}
 	return loadViewFile(path)
 }
@@ -339,18 +339,18 @@ func openView(arg string) (*view, error) {
 func listCmd(args []string) {
 	positional, asJSON := jsonFlag("list", args)
 
-	var e error
+	var err error
 	switch len(positional) {
 	case 0:
-		e = listViews(os.Stdout, asJSON)
+		err = listViews(os.Stdout, asJSON)
 	case 1:
-		e = listMembers(os.Stdout, positional[0], asJSON)
+		err = listMembers(os.Stdout, positional[0], asJSON)
 	default:
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
 	}
-	if e != nil {
-		fatal(e)
+	if err != nil {
+		fatal(err)
 	}
 }
 
@@ -359,9 +359,9 @@ func pathCmd(args []string) {
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
 	}
-	v, e := openView(args[0])
-	if e != nil {
-		fatal(e)
+	v, err := openView(args[0])
+	if err != nil {
+		fatal(err)
 	}
 	fmt.Println(filepath.Clean(v.Mount))
 }
@@ -376,18 +376,18 @@ func noticeIfMounted(v *view, arg string, w io.Writer) {
 
 // opens a view file in the editor, then says to remount if the view is mounted
 func editView(arg string, editor []string, notice io.Writer) error {
-	path, e := resolveView(arg)
-	if e != nil {
-		return e
+	path, err := resolveView(arg)
+	if err != nil {
+		return err
 	}
-	if _, e := os.Stat(path); e != nil {
-		return noView(e)
+	if _, err := os.Stat(path); err != nil {
+		return noView(err)
 	}
 	before, _ := loadViewFile(path)
 	cmd := exec.Command(editor[0], append(editor[1:], path)...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	if e := cmd.Run(); e != nil {
-		return e
+	if err := cmd.Run(); err != nil {
+		return err
 	}
 	if before != nil {
 		noticeIfMounted(before, arg, notice)
@@ -404,17 +404,17 @@ func editCmd(args []string) {
 	if len(editor) == 0 {
 		editor = []string{"vi"}
 	}
-	if e := editView(args[0], editor, os.Stderr); e != nil {
-		fatal(e)
+	if err := editView(args[0], editor, os.Stderr); err != nil {
+		fatal(err)
 	}
 }
 
 // memberPath is how a view file records the member path p. A central view records it absolute, and
 // a view file elsewhere records it relative to itself.
 func memberPath(arg, file, p string) (string, error) {
-	member, e := filepath.Abs(p)
-	if e != nil {
-		return "", e
+	member, err := filepath.Abs(p)
+	if err != nil {
+		return "", err
 	}
 	if isViewFilePath(arg) {
 		return filepath.Rel(filepath.Dir(file), member)
@@ -425,27 +425,27 @@ func memberPath(arg, file, p string) (string, error) {
 // newView writes a view file with the given members and mount point, and returns where it went. An
 // empty mount leaves the default.
 func newView(arg string, members []core.Member, mount string) (string, error) {
-	path, e := resolveView(arg)
-	if e != nil {
-		return "", e
+	path, err := resolveView(arg)
+	if err != nil {
+		return "", err
 	}
-	file, e := filepath.Abs(path)
-	if e != nil {
-		return "", e
+	file, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
 	}
 	var f viewFile
 	if mount != "" {
-		if f.Mount, e = memberPath(arg, file, mount); e != nil {
-			return "", e
+		if f.Mount, err = memberPath(arg, file, mount); err != nil {
+			return "", err
 		}
 	}
 	for _, m := range members {
-		if _, e := os.Stat(m.Path); e != nil {
-			return "", e
+		if _, err := os.Stat(m.Path); err != nil {
+			return "", err
 		}
-		p, e := memberPath(arg, file, m.Path)
-		if e != nil {
-			return "", e
+		p, err := memberPath(arg, file, m.Path)
+		if err != nil {
+			return "", err
 		}
 		entry := viewMemberFile{Path: p, Ro: m.ReadOnly}
 		if m.Name != filepath.Base(m.Path) {
@@ -453,23 +453,23 @@ func newView(arg string, members []core.Member, mount string) (string, error) {
 		}
 		f.Member = append(f.Member, entry)
 	}
-	data, e := toml.Marshal(f)
-	if e != nil {
-		return "", e
+	data, err := toml.Marshal(f)
+	if err != nil {
+		return "", err
 	}
-	if e := os.MkdirAll(filepath.Dir(file), 0o755); e != nil {
-		return "", e
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		return "", err
 	}
-	out, e := os.OpenFile(file, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
-	if errors.Is(e, os.ErrExist) {
+	out, err := os.OpenFile(file, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if errors.Is(err, os.ErrExist) {
 		return "", fmt.Errorf("%s already exists", file)
 	}
-	if e != nil {
-		return "", e
+	if err != nil {
+		return "", err
 	}
-	if _, e := out.Write(data); e != nil {
+	if _, err := out.Write(data); err != nil {
 		out.Close()
-		return "", e
+		return "", err
 	}
 	return file, out.Close()
 }
@@ -504,14 +504,14 @@ func parseNewArgs(args []string) (view string, members []core.Member, mount stri
 }
 
 func newCmd(args []string) {
-	view, members, mount, e := parseNewArgs(args)
-	if e != nil {
-		fmt.Fprintf(os.Stderr, "vw: %v\n%s\n", e, usage)
+	view, members, mount, err := parseNewArgs(args)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "vw: %v\n%s\n", err, usage)
 		os.Exit(2)
 	}
-	path, e := newView(view, members, mount)
-	if e != nil {
-		fatal(e)
+	path, err := newView(view, members, mount)
+	if err != nil {
+		fatal(err)
 	}
 	fmt.Println(path)
 }
@@ -519,24 +519,24 @@ func newCmd(args []string) {
 // addMember appends path to a view file as a member. It refuses a path that doesn't exist and a name
 // another member already has, and says to remount if the view is mounted.
 func addMember(arg, path, as string, ro bool, notice io.Writer) error {
-	file, e := resolveView(arg)
-	if e != nil {
-		return e
+	file, err := resolveView(arg)
+	if err != nil {
+		return err
 	}
-	f, e := readViewFile(file)
-	if e != nil {
-		return e
+	f, err := readViewFile(file)
+	if err != nil {
+		return err
 	}
-	v, e := loadViewFile(file)
-	if e != nil {
-		return e
+	v, err := loadViewFile(file)
+	if err != nil {
+		return err
 	}
-	abs, e := filepath.Abs(path)
-	if e != nil {
-		return e
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return err
 	}
-	if _, e := os.Stat(abs); e != nil {
-		return e
+	if _, err := os.Stat(abs); err != nil {
+		return err
 	}
 	name := as
 	if name == "" {
@@ -547,17 +547,17 @@ func addMember(arg, path, as string, ro bool, notice io.Writer) error {
 			return fmt.Errorf("%s already has a member named %q", arg, name)
 		}
 	}
-	absFile, e := filepath.Abs(file)
-	if e != nil {
-		return e
+	absFile, err := filepath.Abs(file)
+	if err != nil {
+		return err
 	}
-	stored, e := memberPath(arg, absFile, abs)
-	if e != nil {
-		return e
+	stored, err := memberPath(arg, absFile, abs)
+	if err != nil {
+		return err
 	}
 	f.Member = append(f.Member, viewMemberFile{Path: stored, As: as, Ro: ro})
-	if e := saveViewFile(file, f); e != nil {
-		return e
+	if err := saveViewFile(file, f); err != nil {
+		return err
 	}
 	noticeIfMounted(v, arg, notice)
 	return nil
@@ -581,8 +581,8 @@ func addCmd(args []string) {
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
 	}
-	if e := addMember(positional[0], positional[1], *as, *ro, os.Stderr); e != nil {
-		fatal(e)
+	if err := addMember(positional[0], positional[1], *as, *ro, os.Stderr); err != nil {
+		fatal(err)
 	}
 }
 
@@ -673,25 +673,25 @@ func setCmd(args []string) {
 // removeMember drops the member called name from a view file, and says to remount if the view is
 // mounted.
 func removeMember(arg, name string, notice io.Writer) error {
-	file, e := resolveView(arg)
-	if e != nil {
-		return e
+	file, err := resolveView(arg)
+	if err != nil {
+		return err
 	}
-	f, e := readViewFile(file)
-	if e != nil {
-		return e
+	f, err := readViewFile(file)
+	if err != nil {
+		return err
 	}
-	v, e := loadViewFile(file)
-	if e != nil {
-		return e
+	v, err := loadViewFile(file)
+	if err != nil {
+		return err
 	}
 	i := slices.IndexFunc(v.Members, func(m core.Member) bool { return m.Name == name })
 	if i < 0 {
 		return fmt.Errorf("%s has no member named %q", arg, name)
 	}
 	f.Member = slices.Delete(f.Member, i, i+1)
-	if e := saveViewFile(file, f); e != nil {
-		return e
+	if err := saveViewFile(file, f); err != nil {
+		return err
 	}
 	noticeIfMounted(v, arg, notice)
 	return nil
@@ -702,8 +702,8 @@ func rmCmd(args []string) {
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
 	}
-	if e := removeMember(args[0], args[1], os.Stderr); e != nil {
-		fatal(e)
+	if err := removeMember(args[0], args[1], os.Stderr); err != nil {
+		fatal(err)
 	}
 }
 
@@ -715,50 +715,77 @@ type viewStatus struct {
 	Sessions bool   `json:"sessions"`
 
 	Processes []sessionInfo `json:"processes"`
+	Holders   []sessionInfo `json:"holders"`
 }
 
 // statusOf reports where a view lives, whether it is mounted, and the runs and shells using it.
 func statusOf(arg string) (viewStatus, error) {
-	v, e := openView(arg)
-	if e != nil {
-		return viewStatus{}, e
+	v, err := openView(arg)
+	if err != nil {
+		return viewStatus{}, err
 	}
-	file, e := filepath.Abs(v.Path)
-	if e != nil {
-		return viewStatus{}, e
+	file, err := filepath.Abs(v.Path)
+	if err != nil {
+		return viewStatus{}, err
 	}
-	dir, e := viewDataDir(v)
-	if e != nil {
-		return viewStatus{}, e
+	dir, err := viewDataDir(v)
+	if err != nil {
+		return viewStatus{}, err
 	}
-	mounted, e := isMounted(v.Mount)
-	if e != nil {
-		return viewStatus{}, e
+	mounted, err := isMounted(v.Mount)
+	if err != nil {
+		return viewStatus{}, err
 	}
-	processes, e := activeSessions(dir)
-	if e != nil {
-		return viewStatus{}, e
+	processes, err := activeSessions(dir)
+	if err != nil {
+		return viewStatus{}, err
 	}
 	if processes == nil {
 		processes = []sessionInfo{}
 	}
-	return viewStatus{v.Name, file, filepath.Clean(v.Mount), mounted, len(processes) > 0, processes}, nil
+
+	holders, err := holdersOf(v.Mount)
+	if err != nil {
+		return viewStatus{}, err
+	}
+
+	return viewStatus{
+		v.Name,
+		file,
+		filepath.Clean(v.Mount),
+		mounted,
+		len(processes) > 0,
+		processes,
+		holders,
+	}, nil
+}
+
+// prints a labelled group of processes under a view, or nothing when the group is empty
+func printProcesses(w io.Writer, label string, list []sessionInfo) {
+	if len(list) == 0 {
+		return
+	}
+
+	fmt.Fprintf(w, "  %s\n", label)
+	for _, p := range list {
+		fmt.Fprintf(w, "    %d  %s\n", p.PID, strings.Join(p.Command, " "))
+	}
 }
 
 // printStatus prints the status of the given views, or of every central view when none is given.
 func printStatus(w io.Writer, args []string, asJSON bool) error {
 	if len(args) == 0 {
-		_, names, e := centralViews()
-		if e != nil {
-			return e
+		_, names, err := centralViews()
+		if err != nil {
+			return err
 		}
 		args = names
 	}
 	list := []viewStatus{}
 	for _, arg := range args {
-		s, e := statusOf(arg)
-		if e != nil {
-			return e
+		s, err := statusOf(arg)
+		if err != nil {
+			return err
 		}
 		list = append(list, s)
 	}
@@ -775,16 +802,15 @@ func printStatus(w io.Writer, args []string, asJSON bool) error {
 			state += " in-use"
 		}
 		fmt.Fprintf(table, "%s\t%s\t%s\n", s.Name, state, s.Mount)
-		for _, p := range s.Processes {
-			fmt.Fprintf(table, "  %d  %s\n", p.PID, strings.Join(p.Command, " "))
-		}
+		printProcesses(table, "sessions", s.Processes)
+		printProcesses(table, "holders", s.Holders)
 	}
 	return table.Flush()
 }
 
 func statusCmd(args []string) {
 	positional, asJSON := jsonFlag("status", args)
-	if e := printStatus(os.Stdout, positional, asJSON); e != nil {
-		fatal(e)
+	if err := printStatus(os.Stdout, positional, asJSON); err != nil {
+		fatal(err)
 	}
 }

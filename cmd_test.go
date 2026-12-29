@@ -526,8 +526,8 @@ func TestPrintStatusJSONReportsMountAndSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []viewStatus{
-		{"up", mounted, "/dev", true, true, []sessionInfo{{os.Getpid(), []string{"nvim", "."}}}},
-		{"idle", idle, filepath.Join(dir, "idle"), false, false, []sessionInfo{}},
+		{"up", mounted, "/dev", true, true, []sessionInfo{{os.Getpid(), []string{"nvim", "."}}}, []sessionInfo{}},
+		{"idle", idle, filepath.Join(dir, "idle"), false, false, []sessionInfo{}, []sessionInfo{}},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("status = %+v, want %+v", got, want)
@@ -550,8 +550,8 @@ func TestPrintStatusTextListsEachProcessUnderItsView(t *testing.T) {
 		t.Fatal(err)
 	}
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
-	want := fmt.Sprintf("  %d  nvim .", os.Getpid())
-	if len(lines) != 2 || !strings.Contains(lines[0], "mounted in-use") || lines[1] != want {
+	want := fmt.Sprintf("    %d  nvim .", os.Getpid())
+	if len(lines) != 3 || !strings.Contains(lines[0], "mounted in-use") || lines[1] != "  sessions" || lines[2] != want {
 		t.Errorf("status text = %q, want a row and %q", out.String(), want)
 	}
 }
