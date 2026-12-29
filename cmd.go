@@ -21,7 +21,7 @@ import (
 const usage = "usage: vw <command>\n" +
 	"  mount [-d|--detach] <view|file> [--scratch dir] [fuse opts...]   --detach mounts in the background and returns\n" +
 	"  mount --member path [--as name] [--ro]... <mountpoint> [fuse opts...]   see vw mount for all flags\n" +
-	"  list [<view>] [--json]   list views, or one view's members\n" +
+	"  list [<view>] [-j|--json]   list views, or one view's members\n" +
 	"  path <view>     print a view's mount point\n" +
 	"  edit <view>     open a view file in $EDITOR\n" +
 	"  run <view> [--] <command> [args...]   run a command inside a view, mounting it if needed\n" +
@@ -29,12 +29,14 @@ const usage = "usage: vw <command>\n" +
 	"  new <view> [path [--as name] [--ro]]... [--mount path]   create a view; a name goes in the central directory, a file path stays where it is\n" +
 	"  add <view> <path> [--as name] [--ro]   add a member to a view\n" +
 	"  rm <view> <member>   remove a member from a view\n" +
-	"  status [<view|file>...] [--json]   show whether views are mounted and in use\n" +
+	"  status [<view|file>...] [-j|--json]   show whether views are mounted and in use\n" +
 	"  unmount <view>   unmount a view unless a run or shell is using it\n" +
-	"  delete <view>   delete a view and its data; files created at the view root move beside the view file\n" +
+	"  delete <view> [-j|--json]   delete a view and its data; files created at the view root move beside the view file\n" +
 	"  rename <old> <new>   rename a view within its folder, moving its data\n" +
 	"  set <view> <path> [--as name] [--ro]...   replace a view's members, keeping its other settings\n" +
-	"  prune [-n|--dry-run] [-f|--force]   remove the data of views whose file is gone; --force also removes files created at the view root"
+	"  prune [-n|--dry-run] [-f|--force] [-j|--json]   remove the data of views whose file is gone; --force also removes files created at the view root\n" +
+	"  version [-j|--json]   print the version and the FUSE backend in use\n" +
+	"exit status: 2 usage, 3 no such view, 4 view in use, 5 mount failed, 1 anything else; run and shell exit with the command's own status"
 
 // centralViews returns the central views directory and the sorted names of the views in it.
 func centralViews() (string, []string, error) {
@@ -111,7 +113,7 @@ func deleteView(arg string) (string, error) {
 		return "", err
 	}
 	if mounted {
-		return "", fmt.Errorf("%s is mounted; unmount it first", arg)
+		return "", withExit(exitInUse, fmt.Errorf("%s is mounted; unmount it first", arg))
 	}
 
 	os.Remove(v.Mount)
@@ -172,7 +174,7 @@ func renameView(oldArg, newArg string) error {
 		return err
 	}
 	if mounted {
-		return fmt.Errorf("%s is mounted; unmount it first", oldArg)
+		return withExit(exitInUse, fmt.Errorf("%s is mounted; unmount it first", oldArg))
 	}
 
 	if err := os.Rename(dir, newDir); err != nil {
@@ -194,19 +196,34 @@ func renameView(oldArg, newArg string) error {
 	return recordOwner(newDir, renamed)
 }
 
+func printDeleted(out, notice io.Writer, kept string, asJSON bool) error {
+	if asJSON {
+		return writeJSON(out, struct {
+			Scratch string `json:"scratch"`
+		}{kept})
+	}
+
+	if kept != "" {
+		fmt.Fprintf(notice, "vw: moved the files created at the view root to %s\n", kept)
+	}
+
+	return nil
+}
+
 func deleteCmd(args []string) {
-	if len(args) != 1 {
+	positional, asJSON := jsonFlag("delete", args)
+	if len(positional) != 1 {
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
 	}
 
-	kept, err := deleteView(args[0])
+	kept, err := deleteView(positional[0])
 	if err != nil {
 		fatal(err)
 	}
 
-	if kept != "" {
-		fmt.Fprintf(os.Stderr, "vw: moved the files created at the view root to %s\n", kept)
+	if err := printDeleted(os.Stdout, os.Stderr, kept, asJSON); err != nil {
+		fatal(err)
 	}
 }
 
@@ -250,7 +267,14 @@ func writeJSON(w io.Writer, v any) error {
 	return enc.Encode(v)
 }
 
-// listMembers prints the mount point of a view and then one line per member, or the same as JSON.
+func patterns(list []string) []string {
+	if list == nil {
+		return []string{}
+	}
+
+	return list
+}
+
 func listMembers(w io.Writer, arg string, asJSON bool) error {
 	v, e := openView(arg)
 	if e != nil {
@@ -258,18 +282,34 @@ func listMembers(w io.Writer, arg string, asJSON bool) error {
 	}
 	if asJSON {
 		type member struct {
-			Name    string `json:"name"`
-			Path    string `json:"path"`
-			Ro      bool   `json:"ro"`
-			Missing bool   `json:"missing"`
+			Name    string   `json:"name"`
+			Path    string   `json:"path"`
+			Ro      bool     `json:"ro"`
+			Missing bool     `json:"missing"`
+			Include []string `json:"include"`
+			Exclude []string `json:"exclude"`
 		}
 		out := struct {
 			Mount   string   `json:"mount"`
+			Include []string `json:"include"`
+			Exclude []string `json:"exclude"`
 			Members []member `json:"members"`
-		}{Mount: v.Mount, Members: []member{}}
+		}{
+			Mount:   v.Mount,
+			Include: patterns(v.Include),
+			Exclude: patterns(v.Exclude),
+			Members: []member{},
+		}
 		for _, m := range v.Members {
 			_, e := os.Stat(m.Path)
-			out.Members = append(out.Members, member{m.Name, m.Path, m.ReadOnly, e != nil})
+			out.Members = append(out.Members, member{
+				m.Name,
+				m.Path,
+				m.ReadOnly,
+				e != nil,
+				patterns(m.Include),
+				patterns(m.Exclude),
+			})
 		}
 		return writeJSON(w, out)
 	}
@@ -296,25 +336,15 @@ func openView(arg string) (*view, error) {
 	return loadViewFile(path)
 }
 
-// listCmd takes --json before or after the view.
 func listCmd(args []string) {
-	set := flag.NewFlagSet("list", flag.ExitOnError)
-	asJSON := set.Bool("json", false, "print JSON")
-	var positional []string
-	for {
-		set.Parse(args)
-		if set.NArg() == 0 {
-			break
-		}
-		positional = append(positional, set.Arg(0))
-		args = set.Args()[1:]
-	}
+	positional, asJSON := jsonFlag("list", args)
+
 	var e error
 	switch len(positional) {
 	case 0:
-		e = listViews(os.Stdout, *asJSON)
+		e = listViews(os.Stdout, asJSON)
 	case 1:
-		e = listMembers(os.Stdout, positional[0], *asJSON)
+		e = listMembers(os.Stdout, positional[0], asJSON)
 	default:
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
@@ -344,14 +374,14 @@ func noticeIfMounted(v *view, arg string, w io.Writer) {
 	}
 }
 
-// editView opens a view file in the editor, then says to remount if the view is mounted.
+// opens a view file in the editor, then says to remount if the view is mounted
 func editView(arg string, editor []string, notice io.Writer) error {
 	path, e := resolveView(arg)
 	if e != nil {
 		return e
 	}
 	if _, e := os.Stat(path); e != nil {
-		return e
+		return noView(e)
 	}
 	before, _ := loadViewFile(path)
 	cmd := exec.Command(editor[0], append(editor[1:], path)...)
@@ -752,20 +782,9 @@ func printStatus(w io.Writer, args []string, asJSON bool) error {
 	return table.Flush()
 }
 
-// statusCmd takes --json before or after the views.
 func statusCmd(args []string) {
-	set := flag.NewFlagSet("status", flag.ExitOnError)
-	asJSON := set.Bool("json", false, "print JSON")
-	var positional []string
-	for {
-		set.Parse(args)
-		if set.NArg() == 0 {
-			break
-		}
-		positional = append(positional, set.Arg(0))
-		args = set.Args()[1:]
-	}
-	if e := printStatus(os.Stdout, positional, *asJSON); e != nil {
+	positional, asJSON := jsonFlag("status", args)
+	if e := printStatus(os.Stdout, positional, asJSON); e != nil {
 		fatal(e)
 	}
 }

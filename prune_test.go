@@ -32,7 +32,11 @@ func mountedOnce(t *testing.T, content string) (file, data string) {
 func prune(t *testing.T, dry, force bool) string {
 	t.Helper()
 	var out bytes.Buffer
-	if err := pruneData(dry, force, &out); err != nil {
+	results, err := pruneData(dry, force)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := printPruned(&out, results, false); err != nil {
 		t.Fatal(err)
 	}
 	return out.String()

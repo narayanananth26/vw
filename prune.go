@@ -116,22 +116,26 @@ func pruneDir(dir string, dry, force bool) (string, error) {
 	return "", os.RemoveAll(dir)
 }
 
+type pruneResult struct {
+	Dir    string `json:"dir"`
+	Action string `json:"action"`
+	Reason string `json:"reason"`
+}
+
 // removes view data when view file is gone
-func pruneData(dry, force bool, out io.Writer) error {
+func pruneData(dry, force bool) ([]pruneResult, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	root := filepath.Join(home, ".local", "share", "vw", "views")
 	entries, err := os.ReadDir(root)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
 	}
 
+	results := []pruneResult{}
 	for _, entry := range entries {
 		if !entry.IsDir() {
 			continue
@@ -141,22 +145,39 @@ func pruneData(dry, force bool, out io.Writer) error {
 		reason, err := pruneDir(dir, dry, force)
 		switch {
 		case err != nil:
-			return err
+			return nil, err
 		case reason == "in use":
 		case reason != "":
-			fmt.Fprintf(out, "kept %s: %s\n", dir, reason)
+			results = append(results, pruneResult{dir, "kept", reason})
 		case dry:
-			fmt.Fprintf(out, "would remove %s\n", dir)
+			results = append(results, pruneResult{dir, "would remove", reason})
 		default:
-			fmt.Fprintf(out, "removed %s\n", dir)
+			results = append(results, pruneResult{dir, "removed", reason})
 		}
+	}
+
+	return results, nil
+}
+
+func printPruned(out io.Writer, results []pruneResult, asJSON bool) error {
+	if asJSON {
+		return writeJSON(out, results)
+	}
+
+	for _, r := range results {
+		if r.Reason != "" {
+			fmt.Fprintf(out, "%s %s: %s\n", r.Action, r.Dir, r.Reason)
+			continue
+		}
+
+		fmt.Fprintf(out, "%s %s\n", r.Action, r.Dir)
 	}
 
 	return nil
 }
 
 func pruneCmd(args []string) {
-	var dry, force bool
+	var dry, force, asJSON bool
 	flags := flag.NewFlagSet("prune", flag.ExitOnError)
 	flags.Usage = func() { fmt.Fprintln(os.Stderr, usage) }
 
@@ -164,6 +185,8 @@ func pruneCmd(args []string) {
 	flags.BoolVar(&dry, "dry-run", false, "say what would be removed and remove nothing")
 	flags.BoolVar(&force, "f", false, "short for --force")
 	flags.BoolVar(&force, "force", false, "also remove data that holds files created at the view root")
+	flags.BoolVar(&asJSON, "j", false, "short for --json")
+	flags.BoolVar(&asJSON, "json", false, "print JSON")
 
 	flags.Parse(args)
 
@@ -172,7 +195,12 @@ func pruneCmd(args []string) {
 		os.Exit(2)
 	}
 
-	if err := pruneData(dry, force, os.Stdout); err != nil {
+	results, err := pruneData(dry, force)
+	if err != nil {
+		fatal(err)
+	}
+
+	if err := printPruned(os.Stdout, results, asJSON); err != nil {
 		fatal(err)
 	}
 }

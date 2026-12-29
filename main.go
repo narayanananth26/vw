@@ -424,12 +424,12 @@ func (self *viewFS) Releasedir(path string, fh uint64) (errc int) {
 
 func fatal(err error) {
 	fmt.Fprintf(os.Stderr, "vw: %v\n", err)
-	os.Exit(1)
+	os.Exit(exitCode(err))
 }
 
 func main() {
 	syscall.Umask(0)
-	commands := map[string]func([]string){"mount": mountCmd, "list": listCmd, "path": pathCmd, "edit": editCmd, "new": newCmd, "add": addCmd, "rm": rmCmd, "set": setCmd, "run": runCmd, "shell": shellCmd, "unmount": unmountCmd, "delete": deleteCmd, "rename": renameCmd, "prune": pruneCmd, "status": statusCmd}
+	commands := map[string]func([]string){"mount": mountCmd, "list": listCmd, "path": pathCmd, "edit": editCmd, "new": newCmd, "add": addCmd, "rm": rmCmd, "set": setCmd, "run": runCmd, "shell": shellCmd, "unmount": unmountCmd, "delete": deleteCmd, "rename": renameCmd, "prune": pruneCmd, "version": versionCmd, "status": statusCmd}
 	if len(os.Args) < 2 || commands[os.Args[1]] == nil {
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)

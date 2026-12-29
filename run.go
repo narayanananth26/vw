@@ -110,7 +110,7 @@ func unmount(path string) error {
 	return nil
 }
 
-// startSession mounts the view if needed and joins its session, recording argv as the command it runs.
+// mounts the view if needed and joins its session, recording argv as the command it runs
 func startSession(v *view, dir string, ops mountOps, argv []string) (*session, error) {
 	_, lock, err := lockView(v)
 	if err != nil {
@@ -123,7 +123,7 @@ func startSession(v *view, dir string, ops mountOps, argv []string) (*session, e
 	}
 	if !mounted {
 		if e := ops.mount(v); e != nil {
-			return nil, e
+			return nil, withExit(exitMountFailed, e)
 		}
 		if e := os.WriteFile(filepath.Join(dir, "started"), nil, 0o644); e != nil {
 			return nil, e
@@ -167,8 +167,7 @@ func endSession(v *view, dir string, sess *session, ops mountOps, warn io.Writer
 	os.Remove(started)
 }
 
-// unmountView unmounts a view unless a run or shell is using it. A view that is not mounted is left
-// alone without complaint.
+// unmounts a view unless a run or shell is using it
 func unmountView(arg string, ops mountOps) error {
 	v, e := openView(arg)
 	if e != nil {
@@ -189,7 +188,7 @@ func unmountView(arg string, ops mountOps) error {
 		return e
 	}
 	if active {
-		return fmt.Errorf("%s is in use by a running vw run or shell", arg)
+		return withExit(exitInUse, fmt.Errorf("%s is in use by a running vw run or shell", arg))
 	}
 	if e := ops.unmount(v.Mount); e != nil {
 		return e
@@ -218,7 +217,7 @@ func mountDetached(arg string, ops mountOps) error {
 	}
 	if !mounted {
 		if err := ops.mount(v); err != nil {
-			return err
+			return withExit(exitMountFailed, err)
 		}
 	}
 
