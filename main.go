@@ -428,7 +428,7 @@ func fatal(err error) {
 }
 
 func commandTable() map[string]func([]string) {
-	return map[string]func([]string){"mount": mountCmd, "list": listCmd, "path": pathCmd, "edit": editCmd, "new": newCmd, "add": addCmd, "rm": rmCmd, "set": setCmd, "run": runCmd, "shell": shellCmd, "unmount": unmountCmd, "delete": deleteCmd, "rename": renameCmd, "prune": pruneCmd, "version": versionCmd, "status": statusCmd, "help": helpCmd}
+	return map[string]func([]string){"mount": mountCmd, "list": listCmd, "path": pathCmd, "edit": editCmd, "create": createCmd, "add": addCmd, "rm": rmCmd, "set": setCmd, "run": runCmd, "shell": shellCmd, "unmount": unmountCmd, "delete": deleteCmd, "rename": renameCmd, "prune": pruneCmd, "version": versionCmd, "status": statusCmd, "help": helpCmd}
 }
 
 func main() {

@@ -34,9 +34,9 @@ var (
 var commandGroups = []commandGroup{
 	{"Views", []commandDoc{
 		{
-			name:    "new",
+			name:    "create",
 			summary: "Create a view",
-			usage:   []string{"new <view> [path [--as name] [--ro]]... [--mount path]"},
+			usage:   []string{"create <view> [path [--as name] [--ro]]... [--mount path]"},
 			detail:  "A name goes in the central directory, a file path stays where it is.\nPrints the path of the view file.",
 			options: []option{asOption, roOption, {"", "--mount path", "mount the view at path"}},
 		},

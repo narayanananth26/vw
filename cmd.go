@@ -453,7 +453,7 @@ func newView(arg string, members []core.Member, mount string) (string, error) {
 // and --ro apply to the closest path before them.
 func parseNewArgs(args []string) (view string, members []core.Member, mount string, err error) {
 	var list memberFlag
-	set := flag.NewFlagSet("new", flag.ContinueOnError)
+	set := flag.NewFlagSet("create", flag.ContinueOnError)
 	set.SetOutput(io.Discard)
 	set.Var(&memberAsFlag{members: &list}, "as", "")
 	set.Var(&memberRoFlag{members: &list}, "ro", "")
@@ -478,11 +478,11 @@ func parseNewArgs(args []string) (view string, members []core.Member, mount stri
 	return view, list, mount, err
 }
 
-func newCmd(args []string) {
+func createCmd(args []string) {
 	view, members, mount, err := parseNewArgs(args)
 	if err != nil {
 		printError("%v\n", err)
-		usageError("new")
+		usageError("create")
 	}
 	path, err := newView(view, members, mount)
 	if err != nil {
