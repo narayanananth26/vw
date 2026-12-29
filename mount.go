@@ -331,7 +331,7 @@ func readyFile(fd int) *os.File {
 func mountCmd(args []string) {
 	var mount mountFlags
 	flags := flag.NewFlagSet("mount", flag.ExitOnError)
-	flags.Usage = func() { fmt.Fprint(os.Stderr, usageText("mount")) }
+	flags.Usage = func() { printUsage("mount") }
 	mount.register(flags)
 	flags.Parse(args)
 	if flags.NArg() < 1 {
@@ -339,7 +339,7 @@ func mountCmd(args []string) {
 	}
 	if mount.detach {
 		if !mount.onlyDetach() || flags.NArg() != 1 {
-			fmt.Fprintln(os.Stderr, "vw: --detach takes a view and nothing else")
+			printError("--detach takes a view and nothing else")
 			os.Exit(2)
 		}
 

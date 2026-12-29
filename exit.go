@@ -62,7 +62,7 @@ func exitCode(err error) int {
 func jsonFlag(name string, args []string) ([]string, bool) {
 	var asJSON bool
 	set := flag.NewFlagSet(name, flag.ExitOnError)
-	set.Usage = func() { fmt.Fprint(os.Stderr, usageText(name)) }
+	set.Usage = func() { printUsage(name) }
 	set.BoolVar(&asJSON, "j", false, "short for --json")
 	set.BoolVar(&asJSON, "json", false, "print JSON")
 

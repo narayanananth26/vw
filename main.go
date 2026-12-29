@@ -423,7 +423,7 @@ func (self *viewFS) Releasedir(path string, fh uint64) (errc int) {
 }
 
 func fatal(err error) {
-	fmt.Fprintf(os.Stderr, "vw: %v\n", err)
+	printError("%v", err)
 	os.Exit(exitCode(err))
 }
 
@@ -446,12 +446,11 @@ func main() {
 	}
 
 	if commands[name] == nil {
-		fmt.Fprintf(os.Stderr, "vw: unknown command %q; run vw help\n", name)
-		os.Exit(2)
+		unknownCommand(name)
 	}
 
 	if wantsHelp(name, args) {
-		fmt.Print(commandHelp(findDoc(name)))
+		fmt.Print(commandHelp(stdoutStyle(), findDoc(name)))
 		return
 	}
 

@@ -179,7 +179,7 @@ func printPruned(out io.Writer, results []pruneResult, asJSON bool) error {
 func pruneCmd(args []string) {
 	var dry, force, asJSON bool
 	flags := flag.NewFlagSet("prune", flag.ExitOnError)
-	flags.Usage = func() { fmt.Fprint(os.Stderr, usageText("prune")) }
+	flags.Usage = func() { printUsage("prune") }
 
 	flags.BoolVar(&dry, "n", false, "short for --dry-run")
 	flags.BoolVar(&dry, "dry-run", false, "say what would be removed and remove nothing")

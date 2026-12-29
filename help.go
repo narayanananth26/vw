@@ -168,20 +168,62 @@ var commandGroups = []commandGroup{
 	}},
 }
 
-const helpFooter = `A <view> is a name in the central directory, or the path of a view file:
+const viewNote = `A <view> is a name in the central directory, or the path of a view file:
 an argument with a slash, or ending in .view or .toml.
+`
 
-Exit status:
-  0  success
+const exitStatuses = `  0  success
   1  any other failure
   2  usage error
   3  no such view
   4  view in use
   5  mount failed
   run and shell exit with the command's own status.
-
-Run "vw <command> --help" for more information about a command.
 `
+
+type style struct {
+	color bool
+}
+
+func (self style) wrap(code, text string) string {
+	if !self.color {
+		return text
+	}
+
+	return "\x1b[" + code + "m" + text + "\x1b[0m"
+}
+
+func (self style) heading(text string) string {
+	return self.wrap("1", text)
+}
+
+func (self style) keyword(text string) string {
+	return self.wrap("31", text)
+}
+
+func (self style) failure(text string) string {
+	return self.wrap("1;31", text)
+}
+
+func styleFor(file *os.File) style {
+	info, err := file.Stat()
+	terminal := err == nil && info.Mode()&os.ModeCharDevice != 0
+	return style{color: terminal && os.Getenv("NO_COLOR") == ""}
+}
+
+func stdoutStyle() style {
+	return styleFor(os.Stdout)
+}
+
+func printError(format string, args ...any) {
+	prefix := styleFor(os.Stderr).failure("vw:")
+	fmt.Fprintf(os.Stderr, "%s %s\n", prefix, fmt.Sprintf(format, args...))
+}
+
+func unknownCommand(name string) {
+	printError("unknown command %q; run %s", name, styleFor(os.Stderr).keyword("vw help"))
+	os.Exit(2)
+}
 
 func findDoc(name string) *commandDoc {
 	for _, group := range commandGroups {
@@ -195,26 +237,27 @@ func findDoc(name string) *commandDoc {
 	return nil
 }
 
-func writeOptions(b *strings.Builder, options []option) {
+func writeOptions(b *strings.Builder, st style, options []option) {
 	width := 0
 	for _, o := range options {
 		width = max(width, len(o.long))
 	}
 
-	b.WriteString("\nOptions:\n")
+	b.WriteString("\n" + st.heading("Options:") + "\n")
 	for _, o := range options {
 		short := "    "
 		if o.short != "" {
 			short = o.short + ", "
 		}
-		fmt.Fprintf(b, "  %s%-*s  %s\n", short, width, o.long, o.summary)
+		flags := fmt.Sprintf("%s%-*s", short, width, o.long)
+		fmt.Fprintf(b, "  %s  %s\n", st.keyword(flags), o.summary)
 	}
 }
 
-func helpText() string {
+func helpText(st style) string {
 	var b strings.Builder
 	b.WriteString("Mount a view: a folder of files and folders picked from anywhere on disk.\n\n")
-	b.WriteString("Usage:\n  vw <command> [arguments]\n")
+	b.WriteString(st.heading("Usage:") + "\n  vw <command> [arguments]\n")
 
 	for _, group := range commandGroups {
 		width := 0
@@ -222,46 +265,53 @@ func helpText() string {
 			width = max(width, len(c.name))
 		}
 
-		fmt.Fprintf(&b, "\n%s:\n", group.title)
+		b.WriteString("\n" + st.heading(group.title+":") + "\n")
 		for _, c := range group.commands {
-			fmt.Fprintf(&b, "  %-*s  %s\n", width, c.name, c.summary)
+			name := fmt.Sprintf("%-*s", width, c.name)
+			fmt.Fprintf(&b, "  %s  %s\n", st.keyword(name), c.summary)
 		}
 	}
 
-	writeOptions(&b, []option{{"-h", "--help", "help for vw"}})
-	b.WriteString("\n" + helpFooter)
+	writeOptions(&b, st, []option{{"-h", "--help", "help for vw"}})
+	b.WriteString("\n" + viewNote)
+	b.WriteString("\n" + st.heading("Exit status:") + "\n" + exitStatuses)
+	fmt.Fprintf(&b, "\nRun %s for more information about a command.\n", st.keyword(`"vw <command> --help"`))
 	return b.String()
 }
 
-func writeUsage(b *strings.Builder, doc *commandDoc) {
-	b.WriteString("Usage:\n")
+func writeUsage(b *strings.Builder, st style, doc *commandDoc) {
+	b.WriteString(st.heading("Usage:") + "\n")
 	for _, form := range doc.usage {
 		fmt.Fprintf(b, "  vw %s\n", form)
 	}
 }
 
-func commandHelp(doc *commandDoc) string {
+func commandHelp(st style, doc *commandDoc) string {
 	var b strings.Builder
 	b.WriteString(doc.summary + "\n\n")
-	writeUsage(&b, doc)
+	writeUsage(&b, st, doc)
 
 	if doc.detail != "" {
 		b.WriteString("\n" + doc.detail + "\n")
 	}
 
-	writeOptions(&b, append(slices.Clone(doc.options), option{"-h", "--help", "help for " + doc.name}))
+	writeOptions(&b, st, append(slices.Clone(doc.options), option{"-h", "--help", "help for " + doc.name}))
 	return b.String()
 }
 
-func usageText(name string) string {
+func usageText(st style, name string) string {
 	var b strings.Builder
-	writeUsage(&b, findDoc(name))
-	fmt.Fprintf(&b, "\nRun \"vw %s --help\" for more information.\n", name)
+	writeUsage(&b, st, findDoc(name))
+	fmt.Fprintf(&b, "\nRun %s for more information.\n", st.keyword(`"vw `+name+` --help"`))
 	return b.String()
+}
+
+func printUsage(name string) {
+	fmt.Fprint(os.Stderr, usageText(styleFor(os.Stderr), name))
 }
 
 func usageError(name string) {
-	fmt.Fprint(os.Stderr, usageText(name))
+	printUsage(name)
 	os.Exit(2)
 }
 
@@ -286,14 +336,13 @@ func wantsHelp(name string, args []string) bool {
 func helpCmd(args []string) {
 	switch len(args) {
 	case 0:
-		fmt.Print(helpText())
+		fmt.Print(helpText(stdoutStyle()))
 	case 1:
 		doc := findDoc(args[0])
 		if doc == nil {
-			fmt.Fprintf(os.Stderr, "vw: unknown command %q; run vw help\n", args[0])
-			os.Exit(2)
+			unknownCommand(args[0])
 		}
-		fmt.Print(commandHelp(doc))
+		fmt.Print(commandHelp(stdoutStyle(), doc))
 	default:
 		usageError("help")
 	}

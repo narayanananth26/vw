@@ -32,7 +32,7 @@ func TestEveryCommandIsDocumented(t *testing.T) {
 
 func TestHelpListsOneCommandPerLine(t *testing.T) {
 	var lines []string
-	for line := range strings.SplitSeq(helpText(), "\n") {
+	for line := range strings.SplitSeq(helpText(style{}), "\n") {
 		if strings.HasPrefix(line, "  unmount ") {
 			lines = append(lines, line)
 		}
@@ -44,7 +44,7 @@ func TestHelpListsOneCommandPerLine(t *testing.T) {
 }
 
 func TestCommandHelp(t *testing.T) {
-	got := commandHelp(findDoc("prune"))
+	got := commandHelp(style{}, findDoc("prune"))
 	for _, want := range []string{
 		"Remove the data of views whose file is gone\n",
 		"Usage:\n  vw prune [-n|--dry-run] [-f|--force] [-j|--json]\n",
@@ -59,7 +59,7 @@ func TestCommandHelp(t *testing.T) {
 
 func TestUsageText(t *testing.T) {
 	want := "Usage:\n  vw rm <view> <member>\n\nRun \"vw rm --help\" for more information.\n"
-	if got := usageText("rm"); got != want {
+	if got := usageText(style{}, "rm"); got != want {
 		t.Errorf("usageText(rm) = %q, want %q", got, want)
 	}
 }
@@ -81,6 +81,19 @@ func TestWantsHelp(t *testing.T) {
 	for _, c := range cases {
 		if got := wantsHelp(c.name, c.args); got != c.want {
 			t.Errorf("wantsHelp(%s, %q) = %v, want %v", c.name, c.args, got, c.want)
+		}
+	}
+}
+
+func TestColorKeepsColumnsAligned(t *testing.T) {
+	got := helpText(style{color: true})
+	for _, want := range []string{
+		"\x1b[1mMounting:\x1b[0m\n",
+		"  \x1b[31mrun    \x1b[0m  Run a command inside a view, mounting it if needed\n",
+		"  \x1b[31m-h, --help\x1b[0m  help for vw\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("colored help lacks %q:\n%s", want, got)
 		}
 	}
 }

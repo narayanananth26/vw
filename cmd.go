@@ -481,7 +481,7 @@ func parseNewArgs(args []string) (view string, members []core.Member, mount stri
 func newCmd(args []string) {
 	view, members, mount, err := parseNewArgs(args)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "vw: %v\n\n", err)
+		printError("%v\n", err)
 		usageError("new")
 	}
 	path, err := newView(view, members, mount)
@@ -541,7 +541,7 @@ func addMember(arg, path, as string, ro bool, notice io.Writer) error {
 // addCmd takes its flags before or after the positional arguments.
 func addCmd(args []string) {
 	set := flag.NewFlagSet("add", flag.ExitOnError)
-	set.Usage = func() { fmt.Fprint(os.Stderr, usageText("add")) }
+	set.Usage = func() { printUsage("add") }
 	as := set.String("as", "", "name the member differently from its directory")
 	ro := set.Bool("ro", false, "refuse writes to the member")
 	var positional []string
@@ -636,7 +636,7 @@ func setCmd(args []string) {
 		err = errors.New("set needs at least one path")
 	}
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "vw: %v\n\n", err)
+		printError("%v\n", err)
 		usageError("set")
 	}
 
