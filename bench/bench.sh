@@ -4,16 +4,17 @@
 # options and unmounts it on exit.
 #
 # usage: bench/bench.sh [-v view] [-r runs] [-n notes] [-- fuse opts...]
-#   -v  view to mount (default webapp)
+#   -v  view to mount (default vw-bench)
 #   -r  timed runs per warm command (default 3 for tsc, 10 for the rest)
 #   -n  free text for the notes column
 #   BENCH_CSV  file to append to (default bench/results.csv)
 #   VW  vw binary to run (default: vw on PATH); its build info gives vw_commit
+# repo_commit is the commit checked out in the member
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
 csv=${BENCH_CSV:-$here/results.csv}
-view=webapp
+view=vw-bench
 runs=
 notes=
 
@@ -22,7 +23,7 @@ while getopts "v:r:n:h" opt; do
 	v) view=$OPTARG ;;
 	r) runs=$OPTARG ;;
 	n) notes=$OPTARG ;;
-	*) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+	*) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 	esac
 done
 shift $((OPTIND - 1))
@@ -51,6 +52,13 @@ vw_commit() {
 	rev=$(sed -n 's/.*vcs.revision=\(.\{7\}\).*/\1/p' <<<"$info")
 	grep -q 'vcs.modified=true' <<<"$info" && rev+=-dirty
 	echo "${rev:-unknown}"
+}
+
+repo_commit() {
+	local rev
+	rev=$(git -C "$1" rev-parse --short HEAD 2>/dev/null) || { echo unknown; return; }
+	[[ -n $(git -C "$1" status --porcelain 2>/dev/null) ]] && rev+=-dirty
+	echo "$rev"
 }
 
 mem_free_pct() { memory_pressure | awk '/free percentage/ {sub("%", "", $NF); print $NF}'; }
@@ -91,6 +99,7 @@ is_mounted "$mnt" || { echo "bench: $mnt did not mount within 20 s" >&2; exit 1;
 
 date=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 commit=$(vw_commit)
+repo=$(repo_commit "$direct")
 be=$(backend)
 opts=${fuse_opts[*]-}
 
@@ -115,12 +124,12 @@ bench() {
 		echo "bench: warning: exit codes differ, view $vcodes vs direct $dcodes" >&2
 		note="${note:+$note; }exit codes differ: view $vcodes, direct $dcodes"
 	fi
-	csv_row "$date" "$commit" "$be" "$opts" "$label" \
+	csv_row "$date" "$commit" "$repo" "$be" "$opts" "$label" \
 		"$(printf %.3f "$dmean")" "$(printf %.3f "$vmean")" "$(printf %.3f "$vsd")" \
 		"$(jq -n "$vmean / $dmean * 100 | round / 100")" "$mem" "$(($(swapouts) - swap0))" "$note"
 }
 
-[[ -s $csv ]] || echo "date,vw_commit,backend,mount_opts,command,direct_mean_s,view_mean_s,view_stddev_s,ratio,mem_free_pct,swapouts_delta,notes" >"$csv"
+[[ -s $csv ]] || echo "date,vw_commit,repo_commit,backend,mount_opts,command,direct_mean_s,view_mean_s,view_stddev_s,ratio,mem_free_pct,swapouts_delta,notes" >"$csv"
 
 tsc=(bunx tsc --noEmit --incremental false)
 bench "tsc (cold)" 0 1 "${tsc[@]}"
