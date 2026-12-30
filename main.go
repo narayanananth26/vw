@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -74,12 +75,12 @@ func (self *viewFS) realRemove(path string) (string, int) {
 	return real, errno(e)
 }
 
-func (self *viewFS) realPair(oldpath, newpath string) (string, string, int) {
-	oldreal, newreal, e := self.view.ResolvePair(oldpath, newpath)
-	if e == nil && self.view.IsSidecar(newpath) {
-		e = os.MkdirAll(filepath.Dir(newreal), 0o755)
+func (self *viewFS) realPair(oldpath, newpath string) (string, string, bool, int) {
+	oldreal, newreal, replace, err := self.view.ResolvePair(oldpath, newpath)
+	if err == nil && self.view.IsSidecar(newpath) {
+		err = os.MkdirAll(filepath.Dir(newreal), 0o755)
 	}
-	return oldreal, newreal, errno(e)
+	return oldreal, newreal, replace, errno(err)
 }
 
 // rootStat describes the view root, which has no real directory behind it.
@@ -151,10 +152,15 @@ func (self *viewFS) Rmdir(path string) (errc int) {
 func (self *viewFS) Link(oldpath string, newpath string) (errc int) {
 	defer trace(oldpath, newpath)(&errc)
 	defer setuidgid()()
-	oldpath, newpath, errc = self.realPair(oldpath, newpath)
+	oldpath, newpath, replace, errc := self.realPair(oldpath, newpath)
 	if errc != 0 {
 		return
 	}
+
+	if replace {
+		return -fuse.EEXIST
+	}
+
 	return errno(syscall.Link(oldpath, newpath))
 }
 
@@ -185,15 +191,62 @@ func (self *viewFS) Readlink(path string) (errc int, target string) {
 func (self *viewFS) Rename(oldpath string, newpath string) (errc int) {
 	defer trace(oldpath, newpath)(&errc)
 	defer setuidgid()()
-	oldreal, newreal, errc := self.realPair(oldpath, newpath)
+	oldreal, newreal, replace, errc := self.realPair(oldpath, newpath)
 	if errc != 0 {
 		return
 	}
+
+	if replace {
+		return errno(replaceFile(oldreal, newreal))
+	}
+
 	errc = errno(syscall.Rename(oldreal, newreal))
 	if errc == 0 {
 		self.moveSidecarTree(oldpath, newpath)
 	}
 	return
+}
+
+// writes in place. dst keeps inode and mode. not atomic: failed copy leaves dst short
+func replaceFile(src, dst string) error {
+	fi, err := os.Lstat(src)
+	if err != nil {
+		return err
+	}
+
+	if fi.IsDir() {
+		return syscall.ENOTDIR
+	}
+
+	if !fi.Mode().IsRegular() {
+		return syscall.EINVAL
+	}
+
+	if dfi, err := os.Stat(dst); err == nil && os.SameFile(fi, dfi) {
+		return nil
+	}
+
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, fi.Mode().Perm())
+	if err != nil {
+		return err
+	}
+
+	if _, err = io.Copy(out, in); err != nil {
+		out.Close()
+		return err
+	}
+
+	if err = out.Close(); err != nil {
+		return err
+	}
+
+	return os.Remove(src)
 }
 
 func (self *viewFS) moveSidecarTree(oldpath, newpath string) {

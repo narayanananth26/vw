@@ -516,3 +516,196 @@ func TestOnlyDetachRefusesEveryOtherMountFlag(t *testing.T) {
 		}
 	}
 }
+
+// The originals of notes.md and locked.md sit inside gw's folder.
+func newFileMemberFS(t *testing.T) (fs *viewFS, dir, scratch string) {
+	t.Helper()
+	dir, scratch = t.TempDir(), t.TempDir()
+	for name, mode := range map[string]os.FileMode{"notes.md": 0o600, "locked.md": 0o644} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("old"), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	view, err := core.New([]core.Member{
+		{Name: "gw", Path: dir},
+		{Name: "notes.md", Path: filepath.Join(dir, "notes.md"), File: true},
+		{Name: "locked.md", Path: filepath.Join(dir, "locked.md"), File: true, ReadOnly: true},
+	}, core.WithScratch(scratch))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &viewFS{view: view, scratch: scratch}, dir, scratch
+}
+
+func readFile(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func inode(t *testing.T, path string) uint64 {
+	t.Helper()
+	var st syscall.Stat_t
+	if err := syscall.Stat(path, &st); err != nil {
+		t.Fatal(err)
+	}
+	return st.Ino
+}
+
+func TestRenameOntoFileMemberReplacesItsContents(t *testing.T) {
+	for _, from := range []string{"/tmp", "/gw/tmp"} {
+		fs, dir, scratch := newFileMemberFS(t)
+		original := filepath.Join(dir, "notes.md")
+		temp := filepath.Join(scratch, "tmp")
+		if from == "/gw/tmp" {
+			temp = filepath.Join(dir, "tmp")
+		}
+		if err := os.WriteFile(temp, []byte("new contents"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		before := inode(t, original)
+		if errc := fs.Rename(from, "/notes.md"); errc != 0 {
+			t.Fatalf("Rename(%q, /notes.md) = %d", from, errc)
+		}
+		if got := readFile(t, original); got != "new contents" {
+			t.Errorf("from %s: the original holds %q, want the new contents", from, got)
+		}
+		if exists(temp) {
+			t.Errorf("from %s: the temporary file is still there", from)
+		}
+		if inode(t, original) != before {
+			t.Errorf("from %s: the original was swapped for a new file", from)
+		}
+		if fi, _ := os.Stat(original); fi.Mode().Perm() != 0o600 {
+			t.Errorf("from %s: the original's mode is %o, want 600", from, fi.Mode().Perm())
+		}
+	}
+}
+
+func TestRenameOntoFileMemberShortensALongerOriginal(t *testing.T) {
+	fs, dir, scratch := newFileMemberFS(t)
+	original := filepath.Join(dir, "notes.md")
+	if err := os.WriteFile(original, []byte("a much longer original"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(scratch, "tmp"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if errc := fs.Rename("/tmp", "/notes.md"); errc != 0 {
+		t.Fatalf("Rename = %d", errc)
+	}
+	if got := readFile(t, original); got != "x" {
+		t.Errorf("the original holds %q, want x", got)
+	}
+}
+
+func TestRenameOntoFileMemberFromItsOwnOriginal(t *testing.T) {
+	fs, dir, _ := newFileMemberFS(t)
+	original := filepath.Join(dir, "notes.md")
+	if errc := fs.Rename("/gw/notes.md", "/notes.md"); errc != 0 {
+		t.Fatalf("Rename = %d", errc)
+	}
+	if got := readFile(t, original); got != "old" {
+		t.Errorf("renaming the original onto itself left %q, want old", got)
+	}
+}
+
+func TestRenameOntoFileMemberFromAHardLink(t *testing.T) {
+	fs, dir, _ := newFileMemberFS(t)
+	link := filepath.Join(dir, "link.md")
+	if err := os.Link(filepath.Join(dir, "notes.md"), link); err != nil {
+		t.Fatal(err)
+	}
+	if errc := fs.Rename("/gw/link.md", "/notes.md"); errc != 0 {
+		t.Fatalf("Rename = %d", errc)
+	}
+	if got := readFile(t, filepath.Join(dir, "notes.md")); got != "old" {
+		t.Errorf("the original holds %q, want old", got)
+	}
+	if !exists(link) {
+		t.Error("the hard link was removed")
+	}
+}
+
+func TestRenameOntoFileMemberRecreatesAMissingOriginal(t *testing.T) {
+	fs, dir, scratch := newFileMemberFS(t)
+	original := filepath.Join(dir, "notes.md")
+	if err := os.Remove(original); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(scratch, "tmp"), []byte("new"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if errc := fs.Rename("/tmp", "/notes.md"); errc != 0 {
+		t.Fatalf("Rename = %d", errc)
+	}
+	if got := readFile(t, original); got != "new" {
+		t.Errorf("the original holds %q, want new", got)
+	}
+}
+
+func TestRenameOntoFileMemberRefusals(t *testing.T) {
+	fs, dir, scratch := newFileMemberFS(t)
+	if err := os.WriteFile(filepath.Join(scratch, "tmp"), []byte("new"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(scratch, "d"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("tmp", filepath.Join(scratch, "sym")); err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		old, new string
+		want     syscall.Errno
+	}{
+		{"/tmp", "/locked.md", syscall.EROFS},
+		{"/d", "/notes.md", syscall.ENOTDIR},
+		{"/sym", "/notes.md", syscall.EINVAL},
+		{"/missing", "/notes.md", syscall.ENOENT},
+		{"/notes.md", "/tmp", syscall.EBUSY},
+		{"/tmp", "/gw", syscall.EBUSY},
+	}
+	for _, tt := range tests {
+		if errc := fs.Rename(tt.old, tt.new); errc != -int(tt.want) {
+			t.Errorf("Rename(%q, %q) = %d, want %d", tt.old, tt.new, errc, -int(tt.want))
+		}
+	}
+	for _, name := range []string{"notes.md", "locked.md"} {
+		if got := readFile(t, filepath.Join(dir, name)); got != "old" {
+			t.Errorf("%s holds %q after refused renames, want old", name, got)
+		}
+	}
+	if got := readFile(t, filepath.Join(scratch, "tmp")); got != "new" {
+		t.Errorf("the temporary file holds %q after refused renames, want new", got)
+	}
+}
+
+func TestUnlinkFileMemberIsNotPermitted(t *testing.T) {
+	fs, dir, _ := newFileMemberFS(t)
+	if errc := fs.Unlink("/notes.md"); errc != -int(syscall.EPERM) {
+		t.Errorf("Unlink(/notes.md) = %d, want EPERM", errc)
+	}
+	if !exists(filepath.Join(dir, "notes.md")) {
+		t.Error("Unlink removed the original")
+	}
+	if errc := fs.Rmdir("/gw"); errc != -int(syscall.EBUSY) {
+		t.Errorf("Rmdir(/gw) = %d, want EBUSY", errc)
+	}
+}
+
+func TestLinkOntoFileMemberExists(t *testing.T) {
+	fs, dir, scratch := newFileMemberFS(t)
+	if err := os.WriteFile(filepath.Join(scratch, "tmp"), []byte("new"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if errc := fs.Link("/tmp", "/notes.md"); errc != -int(syscall.EEXIST) {
+		t.Errorf("Link(/tmp, /notes.md) = %d, want EEXIST", errc)
+	}
+	if got := readFile(t, filepath.Join(dir, "notes.md")); got != "old" {
+		t.Errorf("the original holds %q, want old", got)
+	}
+}

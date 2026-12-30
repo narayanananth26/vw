@@ -52,14 +52,21 @@ func TestFileMember(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := view.Resolve("/notes.md"); (Resolved{Kind: InMember, Real: "/home/notes.md", MemberRoot: true}) != got {
-		t.Errorf("Resolve(/notes.md) = %+v", got)
+	want := Resolved{Kind: InMember, Real: "/home/notes.md", MemberRoot: true, File: true}
+	if got := view.Resolve("/notes.md"); want != got {
+		t.Errorf("Resolve(/notes.md) = %+v, want %+v", got, want)
 	}
-	if real, err := view.ResolveRemove("/notes.md"); real != "" || !errors.Is(err, syscall.EBUSY) {
-		t.Errorf("ResolveRemove(/notes.md) = %q, %v, want EBUSY", real, err)
+	if got := view.Resolve("/docs"); got.File {
+		t.Errorf("Resolve(/docs) = %+v, want File false for a directory member", got)
 	}
-	for _, pair := range [][2]string{{"/notes.md", "/docs/x"}, {"/docs/x", "/notes.md"}, {"/notes.md", "/other"}} {
-		if _, _, err := view.ResolvePair(pair[0], pair[1]); !errors.Is(err, syscall.EBUSY) {
+	if got := view.Resolve("/notes.md/x"); got.File || got.MemberRoot {
+		t.Errorf("Resolve(/notes.md/x) = %+v, want neither File nor MemberRoot", got)
+	}
+	if real, err := view.ResolveRemove("/notes.md"); real != "" || !errors.Is(err, syscall.EPERM) {
+		t.Errorf("ResolveRemove(/notes.md) = %q, %v, want EPERM", real, err)
+	}
+	for _, pair := range [][2]string{{"/notes.md", "/docs/x"}, {"/notes.md", "/other"}} {
+		if _, _, _, err := view.ResolvePair(pair[0], pair[1]); !errors.Is(err, syscall.EBUSY) {
 			t.Errorf("ResolvePair(%q, %q) error = %v, want EBUSY", pair[0], pair[1], err)
 		}
 	}
@@ -192,8 +199,8 @@ func TestResolvePair(t *testing.T) {
 		{"/nope/x", "/docs/a", "", "", syscall.ENOENT},
 	}
 	for _, tt := range tests {
-		oldReal, newReal, err := view.ResolvePair(tt.old, tt.new)
-		if tt.oldReal != oldReal || tt.newReal != newReal || !errors.Is(err, tt.err) {
+		oldReal, newReal, replace, err := view.ResolvePair(tt.old, tt.new)
+		if tt.oldReal != oldReal || tt.newReal != newReal || replace || !errors.Is(err, tt.err) {
 			t.Errorf("ResolvePair(%q, %q) = %q, %q, %v, want %q, %q, %v",
 				tt.old, tt.new, oldReal, newReal, err, tt.oldReal, tt.newReal, tt.err)
 		}
@@ -271,8 +278,8 @@ func TestResolvePairScratch(t *testing.T) {
 		{"/a", "/docs", "", "", syscall.EBUSY},
 	}
 	for _, tt := range tests {
-		oldReal, newReal, err := view.ResolvePair(tt.old, tt.new)
-		if tt.oldReal != oldReal || tt.newReal != newReal || !errors.Is(err, tt.err) {
+		oldReal, newReal, replace, err := view.ResolvePair(tt.old, tt.new)
+		if tt.oldReal != oldReal || tt.newReal != newReal || replace || !errors.Is(err, tt.err) {
 			t.Errorf("ResolvePair(%q, %q) = %q, %q, %v, want %q, %q, %v",
 				tt.old, tt.new, oldReal, newReal, err, tt.oldReal, tt.newReal, tt.err)
 		}
@@ -380,8 +387,8 @@ func TestResolvePairSidecar(t *testing.T) {
 		{"/api/._a", "/api/._b", "", "", syscall.EROFS},
 	}
 	for _, tt := range tests {
-		oldReal, newReal, err := view.ResolvePair(tt.old, tt.new)
-		if tt.oldReal != oldReal || tt.newReal != newReal || !errors.Is(err, tt.err) {
+		oldReal, newReal, replace, err := view.ResolvePair(tt.old, tt.new)
+		if tt.oldReal != oldReal || tt.newReal != newReal || replace || !errors.Is(err, tt.err) {
 			t.Errorf("ResolvePair(%q, %q) = %q, %q, %v, want %q, %q, %v",
 				tt.old, tt.new, oldReal, newReal, err, tt.oldReal, tt.newReal, tt.err)
 		}
@@ -409,5 +416,42 @@ func TestSidecarTree(t *testing.T) {
 	}
 	if _, ok := newTestView(t).SidecarTree("/docs/sub"); ok {
 		t.Error("SidecarTree is ok without WithSidecars")
+	}
+}
+
+func TestResolvePairOntoFileMember(t *testing.T) {
+	view, err := New([]Member{
+		{Name: "docs", Path: "/home/docs"},
+		{Name: "api", Path: "/home/api", ReadOnly: true},
+		{Name: "notes.md", Path: "/home/notes.md", File: true},
+		{Name: "other.md", Path: "/home/other.md", File: true},
+		{Name: "locked.md", Path: "/home/locked.md", File: true, ReadOnly: true},
+	}, WithScratch("/scratch"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		old, new         string
+		oldReal, newReal string
+		replace          bool
+		err              error
+	}{
+		{"/tmp", "/notes.md", "/scratch/tmp", "/home/notes.md", true, nil},
+		{"/sub/tmp", "/notes.md", "/scratch/sub/tmp", "/home/notes.md", true, nil},
+		{"/docs/tmp", "/notes.md", "/home/docs/tmp", "/home/notes.md", true, nil},
+		{"/api/tmp", "/notes.md", "", "", false, syscall.EROFS},
+		{"/tmp", "/locked.md", "", "", false, syscall.EROFS},
+		{"/", "/notes.md", "", "", false, syscall.EACCES},
+		{"/docs", "/notes.md", "", "", false, syscall.EBUSY},
+		{"/other.md", "/notes.md", "", "", false, syscall.EBUSY},
+		{"/notes.md", "/tmp", "", "", false, syscall.EBUSY},
+		{"/tmp", "/docs", "", "", false, syscall.EBUSY},
+	}
+	for _, tt := range tests {
+		oldReal, newReal, replace, err := view.ResolvePair(tt.old, tt.new)
+		if tt.oldReal != oldReal || tt.newReal != newReal || tt.replace != replace || !errors.Is(err, tt.err) {
+			t.Errorf("ResolvePair(%q, %q) = %q, %q, %v, %v, want %q, %q, %v, %v",
+				tt.old, tt.new, oldReal, newReal, replace, err, tt.oldReal, tt.newReal, tt.replace, tt.err)
+		}
 	}
 }

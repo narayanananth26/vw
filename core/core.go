@@ -35,6 +35,7 @@ type Resolved struct {
 	Real       string // real path, set when Kind is InMember or Scratch
 	ReadOnly   bool
 	MemberRoot bool
+	File       bool
 }
 
 type View struct {
@@ -114,7 +115,6 @@ func split(viewPath string) (name, rest string) {
 	return name, rest
 }
 
-// Resolve cleans viewPath first, so .. cannot climb out of a member.
 func (self *View) Resolve(viewPath string) Resolved {
 	name, rest := split(viewPath)
 	if name == "" {
@@ -125,7 +125,10 @@ func (self *View) Resolve(viewPath string) Resolved {
 		if self.scratch == "" {
 			return Resolved{Kind: NotFound}
 		}
-		return Resolved{Kind: Scratch, Real: filepath.Join(self.scratch, name, rest)}
+		return Resolved{
+			Kind: Scratch,
+			Real: filepath.Join(self.scratch, name, rest),
+		}
 	}
 	real := filepath.Join(m.Path, rest)
 	if self.IsSidecar(viewPath) {
@@ -136,6 +139,7 @@ func (self *View) Resolve(viewPath string) Resolved {
 		Real:       real,
 		ReadOnly:   m.ReadOnly,
 		MemberRoot: rest == "",
+		File:       m.File && rest == "",
 	}
 }
 
@@ -207,35 +211,50 @@ func (self *View) ResolveWrite(viewPath string) (string, error) {
 	return r.Real, nil
 }
 
-// ResolveRemove fails like ResolveWrite, and with EBUSY for a member's own directory.
+// fails like ResolveWrite, and with EBUSY for a member's own dir
 func (self *View) ResolveRemove(viewPath string) (string, error) {
 	r := self.Resolve(viewPath)
 	if err := writeErr(viewPath, r); err != nil {
 		return "", err
 	}
+
+	if r.File {
+		return "", syscall.EPERM
+	}
+
 	if r.MemberRoot {
 		return "", syscall.EBUSY
 	}
+
 	return r.Real, nil
 }
 
-// ResolvePair returns EXDEV between members, or between a member and the scratch directory, so mv
-// falls back to a copy. Otherwise it fails like ResolveRemove.
-func (self *View) ResolvePair(oldPath, newPath string) (string, string, error) {
+// returns EXDEV between members, or between a member and the scratch dir, so mv
+// falls back to a copy. Otherwise it fails like ResolveRemove. replace is set for a rename onto a
+// file member, so a save by rename lands in the original
+func (self *View) ResolvePair(oldPath, newPath string) (oldReal, newReal string, replace bool, err error) {
 	oldR, newR := self.Resolve(oldPath), self.Resolve(newPath)
-	if oldR.MemberRoot || newR.MemberRoot {
-		return "", "", syscall.EBUSY
+
+	replace = newR.File && !oldR.MemberRoot
+	if !replace {
+		if oldR.MemberRoot || newR.MemberRoot {
+			return "", "", false, syscall.EBUSY
+		}
+
+		if oldR.Real != "" && newR.Real != "" && volume(oldPath, oldR) != volume(newPath, newR) {
+			return "", "", false, syscall.EXDEV
+		}
 	}
-	if oldR.Real != "" && newR.Real != "" && volume(oldPath, oldR) != volume(newPath, newR) {
-		return "", "", syscall.EXDEV
-	}
+
 	if err := writeErr(oldPath, oldR); err != nil {
-		return "", "", err
+		return "", "", false, err
 	}
+
 	if err := writeErr(newPath, newR); err != nil {
-		return "", "", err
+		return "", "", false, err
 	}
-	return oldR.Real, newR.Real, nil
+
+	return oldR.Real, newR.Real, replace, nil
 }
 
 func volume(viewPath string, r Resolved) string {
