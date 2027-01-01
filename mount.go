@@ -250,6 +250,8 @@ type mountSpec struct {
 	scratch          string
 	fuseOpts         []string
 	readyFD          int
+	viewPath         string
+	dataDir          string
 }
 
 // sidecarDir sits beside the scratch directory, so a custom --scratch gets its own.
@@ -316,7 +318,32 @@ func viewMountSpec(mount *mountFlags, args []string) (mountSpec, error) {
 		return mountSpec{}, err
 	}
 
-	return mountSpec{members: v.Members, include: v.Include, exclude: v.Exclude, mountpoint: v.Mount, scratch: scratch, fuseOpts: args[1:], readyFD: mount.readyFD}, nil
+	return mountSpec{members: v.Members,
+		include:    v.Include,
+		exclude:    v.Exclude,
+		mountpoint: v.Mount,
+		scratch:    scratch,
+		fuseOpts:   args[1:],
+		readyFD:    mount.readyFD,
+		viewPath:   v.Path,
+		dataDir:    dir,
+	}, nil
+}
+
+func buildView(spec mountSpec, b backend) (*core.View, []error, error) {
+	members, skipped := loadMembers(spec.members)
+	if len(members) == 0 {
+		return nil, skipped, errors.New("no usable members")
+	}
+
+	opts := append([]core.Option{
+		core.WithInclude(spec.include...),
+		core.WithExclude(spec.exclude...),
+		core.WithScratch(spec.scratch),
+	}, sidecarOpts(b, spec.scratch)...)
+	view, err := core.New(members, opts...)
+
+	return view, skipped, err
 }
 
 // readyFile wraps the descriptor a parent passed in, or returns nil when there is none. Descriptors
@@ -334,9 +361,11 @@ func mountCmd(args []string) {
 	flags.Usage = func() { printUsage("mount") }
 	mount.register(flags)
 	flags.Parse(args)
+
 	if flags.NArg() < 1 {
 		usageError("mount")
 	}
+
 	if mount.detach {
 		if !mount.onlyDetach() || flags.NArg() != 1 {
 			printError("--detach takes a view and nothing else")
@@ -359,13 +388,13 @@ func mountCmd(args []string) {
 		fatal(err)
 	}
 
-	members, skipped := loadMembers(spec.members)
+	b := detectBackend(fileExists)
+	view, skipped, err := buildView(spec, b)
 	for _, e := range skipped {
 		fmt.Fprintf(os.Stderr, "vw: warning: skipping %v\n", e)
 	}
-
-	if len(members) == 0 {
-		fatal(errors.New("no usable members"))
+	if err != nil {
+		fatal(err)
 	}
 
 	if fi, err := os.Stat(spec.mountpoint); err != nil || !fi.IsDir() {
@@ -378,14 +407,6 @@ func mountCmd(args []string) {
 		fatal(err)
 	}
 
-	b := detectBackend(fileExists)
-	opts := append([]core.Option{core.WithInclude(spec.include...), core.WithExclude(spec.exclude...), core.WithScratch(spec.scratch)}, sidecarOpts(b, spec.scratch)...)
-
-	view, err := core.New(members, opts...)
-	if err != nil {
-		fatal(err)
-	}
-
 	fs := &viewFS{
 		scratch: spec.scratch,
 		mounted: fuse.Now(),
@@ -394,6 +415,12 @@ func mountCmd(args []string) {
 	fs.view.Store(view)
 
 	_host = fuse.NewFileSystemHost(fs)
-
+	if spec.viewPath != "" {
+		fs.reloader = &reloader{
+			fs:      fs,
+			spec:    spec,
+			backend: b,
+		}
+	}
 	_host.Mount(spec.mountpoint, append(defaultFuseOpts(b), spec.fuseOpts...))
 }
