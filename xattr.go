@@ -13,14 +13,16 @@ import (
 func (self *viewFS) Getxattr(path string, name string) (errc int, value []byte) {
 	defer trace(path, name)(&errc, &value)
 
-	if self.view.Resolve(path).Kind == core.Root {
+	v := self.view.Load()
+	if v.Resolve(path).Kind == core.Root {
 		return -fuse.ENOATTR, nil
 	}
 
-	real, errc := self.real(path)
+	real, errc := self.real(v, path)
 	if errc != 0 {
 		return errc, nil
 	}
+
 	for {
 		size, e := unix.Lgetxattr(real, name, nil)
 		if e != nil {
@@ -41,7 +43,9 @@ func (self *viewFS) Getxattr(path string, name string) (errc int, value []byte) 
 
 func (self *viewFS) Setxattr(path string, name string, value []byte, flags int) (errc int) {
 	defer trace(path, name, value, flags)(&errc)
-	real, errc := self.realWrite(path)
+
+	v := self.view.Load()
+	real, errc := self.realWrite(v, path)
 	if errc != 0 {
 		return
 	}
@@ -52,7 +56,8 @@ func (self *viewFS) Setxattr(path string, name string, value []byte, flags int) 
 func (self *viewFS) Removexattr(path string, name string) (errc int) {
 	defer trace(path, name)(&errc)
 
-	real, errc := self.realWrite(path)
+	v := self.view.Load()
+	real, errc := self.realWrite(v, path)
 	if errc != 0 {
 		return
 	}
@@ -62,11 +67,13 @@ func (self *viewFS) Removexattr(path string, name string) (errc int) {
 
 func (self *viewFS) Listxattr(path string, fill func(name string) bool) (errc int) {
 	defer trace(path, fill)(&errc)
-	if self.view.Resolve(path).Kind == core.Root {
+
+	v := self.view.Load()
+	if v.Resolve(path).Kind == core.Root {
 		return 0
 	}
 
-	real, errc := self.real(path)
+	real, errc := self.real(v, path)
 	if errc != 0 {
 		return
 	}

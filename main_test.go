@@ -110,7 +110,7 @@ func TestReaddirHidesEntriesOnlyInListedDirectories(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fs := &viewFS{view: view}
+	fs := newTestFS(view, "")
 	tests := []struct {
 		path string
 		want []string
@@ -324,7 +324,7 @@ func newSidecarFS(t *testing.T) (fs *viewFS, real, side string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &viewFS{view: view}, real, side
+	return newTestFS(view, ""), real, side
 }
 
 func createSidecar(t *testing.T, fs *viewFS, path, content string) {
@@ -534,7 +534,7 @@ func newFileMemberFS(t *testing.T) (fs *viewFS, dir, scratch string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &viewFS{view: view, scratch: scratch}, dir, scratch
+	return newTestFS(view, scratch), dir, scratch
 }
 
 func readFile(t *testing.T, path string) string {
@@ -707,5 +707,64 @@ func TestLinkOntoFileMemberExists(t *testing.T) {
 	}
 	if got := readFile(t, filepath.Join(dir, "notes.md")); got != "old" {
 		t.Errorf("the original holds %q, want old", got)
+	}
+}
+
+func newTestFS(view *core.View, scratch string) *viewFS {
+	fs := &viewFS{scratch: scratch}
+	fs.view.Store(view)
+	return fs
+}
+
+func TestHandlersSeeOneViewWhileItIsSwapped(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"a", "b1", "b2", "m/x", "m/y", "m/z"} {
+		if err := os.MkdirAll(filepath.Join(dir, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	newView := func(exclude string, names ...string) *core.View {
+		var members []core.Member
+		for _, name := range names {
+			members = append(members, core.Member{Name: name, Path: filepath.Join(dir, name)})
+		}
+		view, err := core.New(members, core.WithExclude(exclude))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return view
+	}
+	a, b := newView("x", "a", "m"), newView("y", "b1", "b2", "m")
+	fs := newTestFS(a, t.TempDir())
+
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				fs.view.Store(b)
+				fs.view.Store(a)
+			}
+		}
+	}()
+	defer func() { close(stop); <-done }()
+
+	oneOf := func(got []string, wants ...[]string) bool {
+		return slices.ContainsFunc(wants, func(want []string) bool { return slices.Equal(got, want) })
+	}
+	for range 20000 {
+		if got := listView(t, fs, "/"); !oneOf(got, []string{"a", "m"}, []string{"b1", "b2", "m"}) {
+			t.Fatalf("Readdir(/) mixed two views: %v", got)
+		}
+		if got := listView(t, fs, "/m"); !oneOf(got, []string{"y", "z"}, []string{"x", "z"}) {
+			t.Fatalf("Readdir(/m) mixed two views: %v", got)
+		}
+		var st fuse.Statfs_t
+		if errc := fs.Statfs("/", &st); errc != 0 {
+			t.Fatalf("Statfs(/) = %d", errc)
+		}
 	}
 }

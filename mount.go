@@ -386,9 +386,14 @@ func mountCmd(args []string) {
 		fatal(err)
 	}
 
-	fs := viewFS{view: view, scratch: spec.scratch, mounted: fuse.Now(), ready: readyFile(spec.readyFD)}
+	fs := &viewFS{
+		scratch: spec.scratch,
+		mounted: fuse.Now(),
+		ready:   readyFile(spec.readyFD),
+	}
+	fs.view.Store(view)
 
-	_host = fuse.NewFileSystemHost(&fs)
+	_host = fuse.NewFileSystemHost(fs)
 
 	_host.Mount(spec.mountpoint, append(defaultFuseOpts(b), spec.fuseOpts...))
 }
