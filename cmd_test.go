@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -119,7 +120,7 @@ func TestListMembersJSONMarksReadOnlyAndMissing(t *testing.T) {
 	}
 }
 
-func TestEditViewNotesAMountedView(t *testing.T) {
+func TestEditViewWarnsWhenAMountedViewKeepsItsOldMembers(t *testing.T) {
 	dir := t.TempDir()
 	mounted := writeViewFile(t, dir, "mounted.view", "mount = \"/dev\"\n")
 	idle := writeViewFile(t, dir, "idle.view", "mount = \""+filepath.Join(dir, "idle")+"\"\n")
@@ -127,7 +128,7 @@ func TestEditViewNotesAMountedView(t *testing.T) {
 		path string
 		want string
 	}{
-		{mounted, mounted + " is mounted; remount to apply your changes\n"},
+		{mounted, "vw: warning: " + mounted + " keeps its old members: no usable members\n"},
 		{idle, ""},
 	}
 	for _, tt := range tests {
@@ -379,15 +380,15 @@ func TestAddMemberRefusesADuplicateNameAndAMissingPath(t *testing.T) {
 	}
 }
 
-func TestAddMemberNotesAMountedView(t *testing.T) {
+func TestAddMemberIsQuietWhenAMountedViewCanReload(t *testing.T) {
 	dir := t.TempDir()
 	path := writeViewFile(t, dir, "mounted.view", "mount = \"/dev\"\n")
 	var notice bytes.Buffer
 	if err := addMember(path, dir, "", false, &notice); err != nil {
 		t.Fatal(err)
 	}
-	if want := path + " is mounted; remount to apply your changes\n"; notice.String() != want {
-		t.Errorf("notice = %q, want %q", notice.String(), want)
+	if notice.Len() != 0 {
+		t.Errorf("notice = %q, want none", notice.String())
 	}
 }
 
@@ -438,14 +439,14 @@ func TestRemoveMemberRefusesAnUnknownMember(t *testing.T) {
 	}
 }
 
-func TestRemoveMemberNotesAMountedView(t *testing.T) {
+func TestRemovingTheLastMemberWarnsThatAMountedViewKeepsIt(t *testing.T) {
 	dir := t.TempDir()
 	path := writeViewFile(t, dir, "mounted.view", "mount = \"/dev\"\n[[member]]\npath = \""+dir+"\"\nas = \"a\"\n")
 	var notice bytes.Buffer
 	if err := removeMember(path, "a", &notice); err != nil {
 		t.Fatal(err)
 	}
-	if want := path + " is mounted; remount to apply your changes\n"; notice.String() != want {
+	if want := "vw: warning: " + path + " keeps its old members: no usable members\n"; notice.String() != want {
 		t.Errorf("notice = %q, want %q", notice.String(), want)
 	}
 }
@@ -526,8 +527,8 @@ func TestPrintStatusJSONReportsMountAndSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []viewStatus{
-		{"up", mounted, "/dev", true, true, []sessionInfo{{os.Getpid(), []string{"nvim", "."}}}, []sessionInfo{}},
-		{"idle", idle, filepath.Join(dir, "idle"), false, false, []sessionInfo{}, []sessionInfo{}},
+		{"up", mounted, "/dev", true, true, []sessionInfo{{os.Getpid(), []string{"nvim", "."}}}, []sessionInfo{}, reloadResult{Skipped: []string{}}},
+		{"idle", idle, filepath.Join(dir, "idle"), false, false, []sessionInfo{}, []sessionInfo{}, reloadResult{Skipped: []string{}}},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("status = %+v, want %+v", got, want)
@@ -933,15 +934,15 @@ func TestSetMembersRefusesTwoMembersWithOneNameAndLeavesTheFile(t *testing.T) {
 	}
 }
 
-func TestSetMembersSaysToRemountAMountedView(t *testing.T) {
+func TestSetMembersIsQuietWhenAMountedViewCanReload(t *testing.T) {
 	path := mountedViewAtDev(t)
 	var notice bytes.Buffer
 	repo := t.TempDir()
 	if err := setMembers(path, []core.Member{{Name: filepath.Base(repo), Path: repo}}, &notice); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(notice.String(), "remount") {
-		t.Errorf("notice = %q, want it to say remount", notice.String())
+	if notice.Len() != 0 {
+		t.Errorf("notice = %q, want none", notice.String())
 	}
 }
 
@@ -979,5 +980,133 @@ func TestSetMembersKeepsAMemberThatIsAlreadyMissing(t *testing.T) {
 func TestSetMembersFailsOnAMissingView(t *testing.T) {
 	if err := setMembers(filepath.Join(t.TempDir(), "gone.view"), []core.Member{{Name: "a", Path: "/a"}}, io.Discard); err == nil {
 		t.Error("setMembers succeeded, want an error")
+	}
+}
+
+// brokenWhileMounted returns a view file that no longer parses, whose mount process holds /dev.
+func brokenWhileMounted(t *testing.T) string {
+	t.Helper()
+	t.Setenv("HOME", t.TempDir())
+	dir := t.TempDir()
+	file := writeViewFile(t, dir, "x.view", "[[member]]\npath = \""+dir+"\"\n")
+	v, err := openView(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := viewDataDir(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held, err := holdMount(data, "/dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { held.Close() })
+	writeViewFile(t, dir, "x.view", "not toml")
+	return file
+}
+
+func TestOpenLiveOpensABrokenViewOnlyWhileItIsMounted(t *testing.T) {
+	file := brokenWhileMounted(t)
+	v, err := openLive(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Name != "x" || v.Mount != "/dev" || len(v.Members) != 0 {
+		t.Errorf("openLive = %+v, want x at /dev with no members", v)
+	}
+
+	idle := writeViewFile(t, t.TempDir(), "idle.view", "not toml")
+	if _, err := openLive(idle); err == nil || !strings.Contains(err.Error(), "idle.view") {
+		t.Errorf("unmounted broken view: %v, want the parse error", err)
+	}
+	if _, err := openLive(filepath.Join(t.TempDir(), "gone.view")); exitCode(err) != exitNoView {
+		t.Errorf("missing view: %v, want exit %d", err, exitNoView)
+	}
+}
+
+func TestUnmountViewUnmountsAViewWhoseFileIsBroken(t *testing.T) {
+	file := brokenWhileMounted(t)
+	var fake fakeOps
+	if err := unmountView(file, fake.ops()); err != nil {
+		t.Fatal(err)
+	}
+	if len(fake.unmounts) != 1 || fake.unmounts[0] != "/dev" {
+		t.Errorf("unmounts = %v, want one unmount of /dev", fake.unmounts)
+	}
+}
+
+func TestStatusReportsTheLastReloadOfAMountedView(t *testing.T) {
+	file := brokenWhileMounted(t)
+	v, _ := openLive(file)
+	data, _ := viewDataDir(v)
+	if err := recordReload(data, []error{errors.New("member \"a\": gone")}, errors.New("bad toml")); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := statusOf(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !s.Mounted || s.Reload.Error != "bad toml" || !slices.Equal(s.Reload.Skipped, []string{"member \"a\": gone"}) {
+		t.Errorf("status = %+v, want it mounted with the failed reload", s)
+	}
+
+	var out bytes.Buffer
+	if err := printStatus(&out, []string{file}, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"  not reloaded: bad toml\n", "  skipped member \"a\": gone\n"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("status text = %q, want %q in it", out.String(), want)
+		}
+	}
+}
+
+func TestStatusIgnoresTheReloadRecordOfAnUnmountedView(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	dir := t.TempDir()
+	file := writeViewFile(t, dir, "idle.view", "mount = \""+filepath.Join(dir, "idle")+"\"\n")
+	v, _ := openView(file)
+	data, _ := viewDataDir(v)
+	if err := os.MkdirAll(data, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := recordReload(data, nil, errors.New("left over")); err != nil {
+		t.Fatal(err)
+	}
+
+	var out bytes.Buffer
+	if err := printStatus(&out, []string{file}, true); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), `"reload": {`) || !strings.Contains(out.String(), `"skipped": []`) || strings.Contains(out.String(), "left over") {
+		t.Errorf("status json = %s, want an empty reload with skipped as []", out.String())
+	}
+}
+
+func TestNoticeIfMountedNamesSkippedMembersAndAMovedMountPoint(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	dir := t.TempDir()
+	file := writeViewFile(t, dir, "x.view", "mount = \"/dev\"\n[[member]]\npath = \""+dir+"\"\nas = \"a\"\n")
+	v, err := openView(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := viewDataDir(v)
+	held, err := holdMount(data, "/dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+
+	writeViewFile(t, dir, "x.view", "mount = \"moved\"\n[[member]]\npath = \""+dir+"\"\nas = \"a\"\n[[member]]\npath = \"gone\"\n")
+	var notice bytes.Buffer
+	noticeIfMounted(v, "x", &notice)
+
+	lines := strings.Split(strings.TrimSpace(notice.String()), "\n")
+	moved := "vw: warning: x stays mounted at /dev; remount to move it to " + filepath.Join(dir, "moved")
+	if len(lines) != 2 || !strings.HasPrefix(lines[0], "vw: warning: skipping member \"gone\"") || lines[1] != moved {
+		t.Errorf("notice = %q, want the skipped member and %q", notice.String(), moved)
 	}
 }

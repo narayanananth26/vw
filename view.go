@@ -30,12 +30,13 @@ type viewFile struct {
 
 // view is a view file with every path made absolute.
 type view struct {
-	Name    string
-	Path    string
-	Mount   string
-	Include []string
-	Exclude []string
-	Members []core.Member
+	Name      string
+	Path      string
+	Mount     string
+	Include   []string
+	Exclude   []string
+	Members   []core.Member
+	FileMount string
 }
 
 // expandHome replaces a leading ~ with the home directory.
@@ -112,6 +113,7 @@ func loadViewFile(path string) (*view, error) {
 	if v.Mount, err = resolveAgainst(dir, mount); err != nil {
 		return nil, err
 	}
+	v.FileMount = v.Mount
 
 	for i, m := range f.Member {
 		if m.Path == "" {

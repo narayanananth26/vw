@@ -46,11 +46,12 @@ path = "/abs/notes.md"
 		t.Fatal(err)
 	}
 	want := &view{
-		Name:    "surfaces",
-		Path:    path,
-		Mount:   filepath.Join(home, "views/s"),
-		Include: []string{"/api/"},
-		Exclude: []string{"node_modules/", "dist/"},
+		Name:      "surfaces",
+		Path:      path,
+		Mount:     filepath.Join(home, "views/s"),
+		Include:   []string{"/api/"},
+		FileMount: filepath.Join(home, "views/s"),
+		Exclude:   []string{"node_modules/", "dist/"},
 		Members: []core.Member{
 			{Name: "api", Path: filepath.Join(home, "code/gl-api"), Include: []string{"src/", "go.*"}, Exclude: []string{"*.snap"}},
 			{Name: "docs", Path: filepath.Join(filepath.Dir(dir), "docs"), ReadOnly: true},

@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -13,8 +12,22 @@ import (
 )
 
 type reloadResult struct {
-	Error   string   `toml:"error,omitempty"`
-	Skipped []string `toml:"skipped,omitempty"`
+	Error   string   `toml:"error,omitempty" json:"error"`
+	Skipped []string `toml:"skipped,omitempty" json:"skipped"`
+}
+
+func readReload(dir string) reloadResult {
+	var result reloadResult
+
+	if data, err := os.ReadFile(filepath.Join(dir, "reload.toml")); err == nil {
+		toml.Unmarshal(data, &result)
+	}
+
+	if result.Skipped == nil {
+		result.Skipped = []string{}
+	}
+
+	return result
 }
 
 func recordReload(dir string, skipped []error, err error) error {
@@ -81,9 +94,7 @@ func (self *reloader) check() {
 	}
 	self.seen, self.last = true, data
 
-	if err := reloadView(self.fs, self.spec, self.backend); err != nil {
-		fmt.Fprintf(os.Stderr, "vw: warning: view not reloaded: %v\n", err)
-	}
+	reloadView(self.fs, self.spec, self.backend)
 }
 
 func (self *reloader) start() error {

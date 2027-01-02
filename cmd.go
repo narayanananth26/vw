@@ -342,15 +342,71 @@ func pathCmd(args []string) {
 	fmt.Println(filepath.Clean(v.Mount))
 }
 
-// noticeIfMounted tells the user to remount when v is mounted, because a mounted view keeps the
-// settings it mounted with.
+// mounted view opens even if files are broken
+func openLive(arg string) (*view, error) {
+	v, err := openView(arg)
+	if err == nil {
+		return v, nil
+	}
+
+	path, e := resolveView(arg)
+	if e != nil {
+		return nil, err
+	}
+
+	abs, e := filepath.Abs(path)
+	if e != nil {
+		return nil, err
+	}
+
+	stub := &view{
+		Name: strings.TrimSuffix(filepath.Base(abs), filepath.Ext(abs)),
+		Path: abs,
+	}
+	dir, e := viewDataDir(stub)
+	if e != nil {
+		return nil, err
+	}
+
+	if stub.Mount = liveMount(dir); stub.Mount == "" {
+		return nil, err
+	}
+
+	return stub, nil
+}
+
+// warns when a mounted view will not pick up its saved file
 func noticeIfMounted(v *view, arg string, w io.Writer) {
-	if mounted, _ := isMounted(v.Mount); mounted {
-		fmt.Fprintf(w, "%s is mounted; remount to apply your changes\n", arg)
+	if mounted, _ := isMounted(v.Mount); !mounted {
+		return
+	}
+
+	next, err := loadViewFile(v.Path)
+	var skipped []error
+	if err == nil {
+		spec := mountSpec{
+			members: next.Members,
+			include: next.Include,
+			exclude: next.Exclude,
+		}
+		_, skipped, err = buildView(spec, detectBackend(fileExists))
+	}
+
+	for _, e := range skipped {
+		fmt.Fprintf(w, "vw: warning: skipping %v\n", e)
+	}
+
+	if err != nil {
+		fmt.Fprintf(w, "vw: warning: %s keeps its old members: %v\n", arg, err)
+		return
+	}
+
+	if next.FileMount != next.Mount {
+		fmt.Fprintf(w, "vw: warning: %s stays mounted at %s; remount to move it to %s\n", arg, next.Mount, next.FileMount)
 	}
 }
 
-// opens a view file in the editor, then says to remount if the view is mounted
+// opens a view file in the editor. warns if a mounted view will not pick it up
 func editView(arg string, editor []string, notice io.Writer) error {
 	path, err := resolveView(arg)
 	if err != nil {
@@ -359,7 +415,7 @@ func editView(arg string, editor []string, notice io.Writer) error {
 	if _, err := os.Stat(path); err != nil {
 		return noView(err)
 	}
-	before, _ := loadViewFile(path)
+	before, _ := openLive(arg)
 	cmd := exec.Command(editor[0], append(editor[1:], path)...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
@@ -690,30 +746,36 @@ type viewStatus struct {
 
 	Processes []sessionInfo `json:"processes"`
 	Holders   []sessionInfo `json:"holders"`
+	Reload    reloadResult  `json:"reload"`
 }
 
 // statusOf reports where a view lives, whether it is mounted, and the runs and shells using it.
 func statusOf(arg string) (viewStatus, error) {
-	v, err := openView(arg)
+	v, err := openLive(arg)
 	if err != nil {
 		return viewStatus{}, err
 	}
+
 	file, err := filepath.Abs(v.Path)
 	if err != nil {
 		return viewStatus{}, err
 	}
+
 	dir, err := viewDataDir(v)
 	if err != nil {
 		return viewStatus{}, err
 	}
+
 	mounted, err := isMounted(v.Mount)
 	if err != nil {
 		return viewStatus{}, err
 	}
+
 	processes, err := activeSessions(dir)
 	if err != nil {
 		return viewStatus{}, err
 	}
+
 	if processes == nil {
 		processes = []sessionInfo{}
 	}
@@ -721,6 +783,11 @@ func statusOf(arg string) (viewStatus, error) {
 	holders, err := holdersOf(v.Mount)
 	if err != nil {
 		return viewStatus{}, err
+	}
+
+	reload := reloadResult{Skipped: []string{}}
+	if mounted {
+		reload = readReload(dir)
 	}
 
 	return viewStatus{
@@ -731,6 +798,7 @@ func statusOf(arg string) (viewStatus, error) {
 		len(processes) > 0,
 		processes,
 		holders,
+		reload,
 	}, nil
 }
 
@@ -755,6 +823,7 @@ func printStatus(w io.Writer, args []string, asJSON bool) error {
 		}
 		args = names
 	}
+
 	list := []viewStatus{}
 	for _, arg := range args {
 		s, err := statusOf(arg)
@@ -763,22 +832,37 @@ func printStatus(w io.Writer, args []string, asJSON bool) error {
 		}
 		list = append(list, s)
 	}
+
 	if asJSON {
 		return writeJSON(w, list)
 	}
+
 	table := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	for _, s := range list {
 		state := "unmounted"
+
 		if s.Mounted {
 			state = "mounted"
 		}
+
 		if s.Sessions {
 			state += " in-use"
 		}
+
 		fmt.Fprintf(table, "%s\t%s\t%s\n", s.Name, state, s.Mount)
+
+		if s.Reload.Error != "" {
+			fmt.Fprintf(table, "  not reloaded: %s\n", s.Reload.Error)
+		}
+
+		for _, skipped := range s.Reload.Skipped {
+			fmt.Fprintf(table, "  skipped %s\n", skipped)
+		}
+
 		printProcesses(table, "sessions", s.Processes)
 		printProcesses(table, "holders", s.Holders)
 	}
+
 	return table.Flush()
 }
 
