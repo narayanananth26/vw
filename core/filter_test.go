@@ -1,6 +1,9 @@
 package core
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 func TestVisibleExclude(t *testing.T) {
 	view, err := New([]Member{
@@ -184,6 +187,44 @@ func TestVisibleHidesSidecarsOnlyWhenOn(t *testing.T) {
 		}
 		if got := off.Visible(tt.path, false); tt.off != got {
 			t.Errorf("Visible(%q) without sidecars = %v, want %v", tt.path, got, tt.off)
+		}
+	}
+}
+
+func TestViewPaths(t *testing.T) {
+	view, err := New([]Member{
+		{Name: "api", Path: "/home/api", Exclude: []string{"*.snap"}},
+		{Name: "pkg", Path: "/home/api/pkg"},
+		{Name: "again", Path: "/home/api"},
+		{Name: "notes.md", Path: "/home/notes.md", File: true},
+	}, WithExclude("node_modules/"), WithScratch("/scratch"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		real  string
+		isDir bool
+		want  []string
+	}{
+		{"/home/api", true, []string{"/again", "/api"}},
+		{"/home/api/main.go", false, []string{"/again/main.go", "/api/main.go"}},
+		{"/home/api/./src/../main.go", false, []string{"/again/main.go", "/api/main.go"}},
+		// a real path shows once per member that holds it
+		{"/home/api/pkg/x.go", false, []string{"/again/pkg/x.go", "/api/pkg/x.go", "/pkg/x.go"}},
+		{"/home/api/a.snap", false, []string{"/again/a.snap"}},
+		{"/home/api/node_modules", true, nil},
+		{"/home/api/node_modules/x/y.js", false, nil},
+		{"/home/api/.git/index", false, []string{"/again/.git/index", "/api/.git/index"}},
+		{"/home/notes.md", false, []string{"/notes.md"}},
+		{"/home/notes.md/x", false, nil},
+		{"/home", true, nil},
+		{"/home/apiary/x", false, nil},
+		{"/home/web/x", false, nil},
+		{"/scratch/AGENTS.md", false, nil},
+	}
+	for _, tt := range tests {
+		if got := view.ViewPaths(tt.real, tt.isDir); !slices.Equal(got, tt.want) {
+			t.Errorf("ViewPaths(%q, %v) = %v, want %v", tt.real, tt.isDir, got, tt.want)
 		}
 	}
 }

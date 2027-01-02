@@ -2,6 +2,7 @@ package core
 
 import (
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -112,4 +113,27 @@ func (self *View) Visible(viewPath string, isDir bool) bool {
 		return false
 	}
 	return self.memberInclude[name].shows(rest, isDir) && !excludedBy(self.memberExclude[name], rest, isDir)
+}
+
+func (self *View) ViewPaths(real string, isDir bool) []string {
+	var paths []string
+
+	for name, m := range self.members {
+		rest, err := filepath.Rel(m.Path, real)
+		if err != nil || rest == ".." || strings.HasPrefix(rest, "../") {
+			continue
+		}
+
+		if m.File && rest != "." {
+			continue
+		}
+
+		viewPath := path.Join("/", name, rest)
+		if self.Visible(viewPath, isDir) {
+			paths = append(paths, viewPath)
+		}
+	}
+	slices.Sort(paths)
+
+	return paths
 }
