@@ -419,6 +419,7 @@ func mountCmd(args []string) {
 		mounted: fuse.Now(),
 		ready:   readyFile(spec.readyFD),
 		held:    held,
+		backend: b,
 	}
 	fs.view.Store(view)
 

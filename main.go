@@ -45,11 +45,19 @@ type viewFS struct {
 	ready    *os.File
 	reloader *reloader
 	held     *os.File
+	backend  backend
+	inval    invalidator
 }
 
 // runs once the filesystem is up. It tells whoever started this process by writing one byte
 // to the ready descriptor, so a parent that sees the pipe close without a byte knows the mount failed
 func (self *viewFS) Init() {
+	if self.backend == macFUSE {
+		if err := self.inval.capture(); err != nil {
+			fmt.Fprintf(os.Stderr, "vw: warning: outside edits will not refresh the view: %v\n", err)
+		}
+	}
+
 	if self.reloader != nil {
 		if err := self.reloader.start(); err != nil {
 			fmt.Fprintf(os.Stderr, "vw: warning: the view will not reload: %v\n", err)
@@ -62,6 +70,10 @@ func (self *viewFS) Init() {
 
 	self.ready.Write([]byte{1})
 	self.ready.Close()
+}
+
+func (self *viewFS) Destroy() {
+	self.inval.release()
 }
 
 func (self *viewFS) real(v *core.View, path string) (string, int) {
