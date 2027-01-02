@@ -90,46 +90,71 @@ func readViewFile(path string) (viewFile, error) {
 
 // reads a TOML view file. Relative paths resolve against the file's directory
 func loadViewFile(path string) (*view, error) {
-	abs, e := filepath.Abs(path)
-	if e != nil {
-		return nil, e
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return nil, err
 	}
-	f, e := readViewFile(abs)
-	if e != nil {
-		return nil, e
+
+	f, err := readViewFile(abs)
+	if err != nil {
+		return nil, err
 	}
+
 	dir := filepath.Dir(abs)
 	name := strings.TrimSuffix(filepath.Base(abs), filepath.Ext(abs))
 	v := &view{Name: name, Path: abs, Include: f.Include, Exclude: f.Exclude}
+
 	mount := f.Mount
 	if mount == "" {
 		mount = filepath.Join("~", "views", name)
 	}
-	if v.Mount, e = resolveAgainst(dir, mount); e != nil {
-		return nil, e
+
+	if v.Mount, err = resolveAgainst(dir, mount); err != nil {
+		return nil, err
 	}
+
 	for i, m := range f.Member {
 		if m.Path == "" {
 			return nil, fmt.Errorf("%s: member %d has no path", path, i+1)
 		}
-		real, e := resolveAgainst(dir, m.Path)
-		if e != nil {
-			return nil, e
+
+		real, err := resolveAgainst(dir, m.Path)
+		if err != nil {
+			return nil, err
 		}
+
 		memberName := m.As
 		if memberName == "" {
 			memberName = filepath.Base(real)
 		}
-		v.Members = append(v.Members, core.Member{Name: memberName, Path: real, ReadOnly: m.Ro, Include: m.Include, Exclude: m.Exclude})
+
+		v.Members = append(v.Members, core.Member{
+			Name:     memberName,
+			Path:     real,
+			ReadOnly: m.Ro,
+			Include:  m.Include,
+			Exclude:  m.Exclude,
+		})
 	}
+
+	// mounted view keeps its mount point
+	data, err := viewDataDir(v)
+	if err != nil {
+		return nil, err
+	}
+
+	if live := liveMount(data); live != "" {
+		v.Mount = live
+	}
+
 	return v, nil
 }
 
 // saveViewFile overwrites path with f. Comments and formatting in the old file are lost.
 func saveViewFile(path string, f viewFile) error {
-	data, e := toml.Marshal(f)
-	if e != nil {
-		return e
+	data, err := toml.Marshal(f)
+	if err != nil {
+		return err
 	}
 	return os.WriteFile(path, data, 0o644)
 }

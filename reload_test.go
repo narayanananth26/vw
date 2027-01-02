@@ -5,10 +5,12 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/pelletier/go-toml/v2"
+	"github.com/winfsp/cgofuse/fuse"
 )
 
 // mountedForReload builds a view from a file with members a and b, as mountCmd would.
@@ -223,4 +225,95 @@ func TestReloaderPicksUpAWriteAndAReplacedFile(t *testing.T) {
 	os.WriteFile(tmp, []byte("[[member]]\npath = \"a\"\n[[member]]\npath = \"c\"\n"), 0o644)
 	os.Rename(tmp, file)
 	waitForRoot(t, fs, "a", "c")
+}
+
+// reloadWith rewrites the view file and reloads it.
+func reloadWith(t *testing.T, fs *viewFS, spec mountSpec, file, content string) {
+	t.Helper()
+	if err := os.WriteFile(file, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := reloadView(fs, spec, macFUSE); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestReloadDropsARemovedMember(t *testing.T) {
+	fs, spec, file := mountedForReload(t)
+	dir := filepath.Dir(file)
+	if err := os.Mkdir(filepath.Join(dir, "a", "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	reloadWith(t, fs, spec, file, "[[member]]\npath = \"b\"\n")
+
+	if got := listView(t, fs, "/"); !slices.Equal(got, []string{"b"}) {
+		t.Errorf("root = %v, want only b", got)
+	}
+	var st fuse.Stat_t
+	if errc := fs.Getattr("/a", &st, ^uint64(0)); errc != -fuse.ENOENT {
+		t.Errorf("Getattr(/a) = %d, want ENOENT", errc)
+	}
+	// a folder has no descriptor to keep it alive, unlike an open file
+	noFill := func(string, *fuse.Stat_t, int64) bool { return true }
+	if errc := fs.Readdir("/a/sub", noFill, 0, ^uint64(0)); errc != -fuse.ENOENT {
+		t.Errorf("Readdir(/a/sub) = %d, want ENOENT", errc)
+	}
+}
+
+func TestReloadKeepsAnOpenFileInARemovedMember(t *testing.T) {
+	fs, spec, file := mountedForReload(t)
+	if err := os.WriteFile(filepath.Join(filepath.Dir(file), "a", "f"), []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	errc, fh := fs.Open("/a/f", syscall.O_RDONLY)
+	if errc != 0 {
+		t.Fatalf("Open = %d", errc)
+	}
+	defer fs.Release("/a/f", fh)
+
+	reloadWith(t, fs, spec, file, "[[member]]\npath = \"b\"\n")
+
+	buf := make([]byte, 5)
+	if n := fs.Read("/a/f", buf, 0, fh); n != 5 || string(buf) != "hello" {
+		t.Errorf("Read = %d %q, want the open file still readable", n, buf)
+	}
+	var st fuse.Stat_t
+	if errc := fs.Getattr("/a/f", &st, fh); errc != 0 {
+		t.Errorf("Getattr by handle = %d", errc)
+	}
+	if errc, _ := fs.Open("/a/f", syscall.O_RDONLY); errc != -fuse.ENOENT {
+		t.Errorf("a new Open = %d, want ENOENT", errc)
+	}
+}
+
+func TestReloadAppliesReadOnlyToNewOpens(t *testing.T) {
+	fs, spec, file := mountedForReload(t)
+	real := filepath.Join(filepath.Dir(file), "b", "g")
+	if err := os.WriteFile(real, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	errc, fh := fs.Open("/b/g", syscall.O_WRONLY)
+	if errc != 0 {
+		t.Fatalf("Open = %d", errc)
+	}
+	defer fs.Release("/b/g", fh)
+
+	reloadWith(t, fs, spec, file, "[[member]]\npath = \"a\"\n[[member]]\npath = \"b\"\nro = true\n")
+
+	if errc, _ := fs.Open("/b/g", syscall.O_WRONLY); errc != -fuse.EROFS {
+		t.Errorf("a new write Open = %d, want EROFS", errc)
+	}
+	if errc := fs.Unlink("/b/g"); errc != -fuse.EROFS {
+		t.Errorf("Unlink = %d, want EROFS", errc)
+	}
+	// the handle opened before the reload is not revoked
+	if n := fs.Write("/b/g", []byte("yy"), 0, fh); n != 2 {
+		t.Errorf("Write on the old handle = %d, want 2", n)
+	}
+
+	reloadWith(t, fs, spec, file, "[[member]]\npath = \"a\"\n[[member]]\npath = \"b\"\n")
+	if errc := fs.Unlink("/b/g"); errc != 0 {
+		t.Errorf("Unlink after ro is cleared = %d", errc)
+	}
 }

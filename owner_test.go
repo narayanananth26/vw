@@ -104,3 +104,100 @@ func TestRenameViewRecordsTheNewOwner(t *testing.T) {
 		t.Errorf("owner = %+v, want %s mounted at %s", owner, target, mount)
 	}
 }
+
+func TestLiveMountIsTheHeldMountPoint(t *testing.T) {
+	dir := t.TempDir()
+	if got := liveMount(dir); got != "" {
+		t.Errorf("before any mount: %q", got)
+	}
+
+	held, err := holdMount(dir, "/mnt/x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := liveMount(dir); got != "/mnt/x" {
+		t.Errorf("while held: %q", got)
+	}
+
+	held.Close()
+	if got := liveMount(dir); got != "" {
+		t.Errorf("after release: %q, want the stale mount point ignored", got)
+	}
+}
+
+func TestHoldMountRefusesASecondHolder(t *testing.T) {
+	dir := t.TempDir()
+	held, err := holdMount(dir, "/mnt/x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+
+	if _, err := holdMount(dir, "/mnt/y"); err == nil {
+		t.Fatal("a second holder was allowed")
+	}
+	if got := liveMount(dir); got != "/mnt/x" {
+		t.Errorf("the refused holder changed the mount point to %q", got)
+	}
+}
+
+// mountedAt holds the mount lock for a view file whose mount key is "one", as mountCmd would.
+func mountedAt(t *testing.T) (file string, spec mountSpec, held *os.File) {
+	t.Helper()
+	t.Setenv("HOME", t.TempDir())
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "a"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	file = writeViewFile(t, dir, "x.view", "mount = \"one\"\n[[member]]\npath = \"a\"\n")
+	spec, err := viewMountSpec(&mountFlags{}, []string{file})
+	if err != nil {
+		t.Fatal(err)
+	}
+	held, err = holdMount(spec.dataDir, spec.mountpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { held.Close() })
+	return file, spec, held
+}
+
+func TestLoadViewFileKeepsTheMountPointOfAMountedView(t *testing.T) {
+	file, spec, held := mountedAt(t)
+	dir := filepath.Dir(file)
+	writeViewFile(t, dir, "x.view", "mount = \"two\"\n[[member]]\npath = \"a\"\n")
+
+	v, err := loadViewFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Mount != spec.mountpoint {
+		t.Errorf("mounted: %s, want %s", v.Mount, spec.mountpoint)
+	}
+
+	held.Close()
+	if v, err = loadViewFile(file); err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(dir, "two"); v.Mount != want {
+		t.Errorf("unmounted: %s, want %s", v.Mount, want)
+	}
+}
+
+func TestASecondMountAndTheOwnerRecordUseTheLiveMountPoint(t *testing.T) {
+	file, spec, _ := mountedAt(t)
+	writeViewFile(t, filepath.Dir(file), "x.view", "mount = \"two\"\n[[member]]\npath = \"a\"\n")
+
+	again, err := viewMountSpec(&mountFlags{}, []string{file})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.mountpoint != spec.mountpoint {
+		t.Errorf("second mount would go to %s, want %s", again.mountpoint, spec.mountpoint)
+	}
+
+	lockAndRelease(t, file)
+	if owner, _ := ownerOf(t, file); owner.Mount != spec.mountpoint {
+		t.Errorf("owner.toml records %s, want %s", owner.Mount, spec.mountpoint)
+	}
+}

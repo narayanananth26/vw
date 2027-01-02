@@ -44,6 +44,7 @@ type viewFS struct {
 	mounted  fuse.Timespec
 	ready    *os.File
 	reloader *reloader
+	held     *os.File
 }
 
 // runs once the filesystem is up. It tells whoever started this process by writing one byte

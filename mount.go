@@ -407,10 +407,18 @@ func mountCmd(args []string) {
 		fatal(err)
 	}
 
+	var held *os.File
+	if spec.dataDir != "" {
+		if held, err = holdMount(spec.dataDir, spec.mountpoint); err != nil {
+			fatal(err)
+		}
+	}
+
 	fs := &viewFS{
 		scratch: spec.scratch,
 		mounted: fuse.Now(),
 		ready:   readyFile(spec.readyFD),
+		held:    held,
 	}
 	fs.view.Store(view)
 
